@@ -99,17 +99,23 @@ def heat_level(utilisation, temp_c) -> np.ndarray:
 
 
 # --- The wear of one job ---------------------------------------------------------------------
-def wear_per_hour(site: pd.Series, ts, temp_c, load_kw: float, model: dict | None = None):
+def wear_per_hour(site: pd.Series, ts, temp_c, load_kw: float, model: dict | None = None, base_load_kw=None):
     """Return (EUR, kg CO2e) for each hour: the extra expected GPU failures that the job causes.
 
     The job adds load. More load means more heat, and more heat raises the failure rate of ALL
     GPUs that run at the site, not only the GPUs of this job. We count that difference:
         extra failures = failures with the job - failures without the job
-    `site` may have `base_load_kw` (the load of other customers). If not, we assume BASE_UTILISATION.
+    So the same job causes more wear at a site that is already busy.
+
+    `base_load_kw` is the load that is at the site before the job starts: one number, or one
+    number for each hour. If it is not given, we use `site["base_load_kw"]`, and if that is not
+    there, we assume that other customers use BASE_UTILISATION of the site.
     """
     model = model or load_model()
     capacity = float(site["capacity_kw"])
-    base_load = float(site["base_load_kw"]) if "base_load_kw" in site else BASE_UTILISATION * capacity
+    if base_load_kw is None:
+        base_load_kw = site["base_load_kw"] if "base_load_kw" in site else BASE_UTILISATION * capacity
+    base_load = np.asarray(base_load_kw, dtype=float)
     age = float(site["fleet_age_years"])
 
     rate_before = failure_rate(age, heat_level(base_load / capacity, temp_c), model)

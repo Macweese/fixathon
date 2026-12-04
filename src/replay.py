@@ -9,6 +9,7 @@ For each day in the replay:
 3. We then add up what really happened: the real prices, the real carbon intensity and the wear.
 
 Each site has a capacity limit. When the best site is full, the job goes to the next best place.
+A job adds load to its site. A busy site is hotter, so the next job there causes more wear.
 """
 
 import argparse
@@ -18,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from src.contracts import DATA_DIR, ZONES, Job, Weights, load_forecast, load_grid, load_sites
-from src.rank import candidates, score
+from src.rank import _window_sums, candidates, score
 from src.wear import BASE_UTILISATION, wear_per_hour
 
 REPLAY_PATH = DATA_DIR / "replay.parquet"
@@ -79,20 +80,48 @@ def free_capacity(sites: pd.DataFrame) -> dict[str, float]:
     return {site.zone: site.capacity_kw * (1 - BASE_UTILISATION) for site in sites.itertuples()}
 
 
-def _busiest_hour(used: np.ndarray, first: np.ndarray, duration: int) -> np.ndarray:
+def _busiest_hour(load: np.ndarray, first: np.ndarray, duration: int) -> np.ndarray:
     """Return, for each start position in `first`, the highest load during the job."""
-    windows = np.lib.stride_tricks.sliding_window_view(used, duration)
+    windows = np.lib.stride_tricks.sliding_window_view(load, duration)
     return windows[first].max(axis=1)
 
 
-def choose(table: pd.DataFrame, weights: Weights | None, used: dict, capacity: dict, job, t0) -> pd.Series | None:
-    """Pick the best row of `table` that still fits in the site. Return None if nothing fits."""
-    first = ((table["start_ts"] - t0) / pd.Timedelta(hours=1)).to_numpy(int)
-    fits = np.zeros(len(table), dtype=bool)
-    for zone, rows in table.groupby("zone", sort=False).indices.items():
-        peak = _busiest_hour(used[zone], first[rows], job.duration_h)
-        fits[rows] = peak + job.power_kw <= capacity[zone]
-    table = table[fits]
+def _no_wear(site, ts, temp_c, load_kw):
+    """Used for the shared tables. The wear is added later, because it depends on the load of the site."""
+    zeros = np.zeros(len(ts))
+    return zeros, zeros
+
+
+def _hourly(frame: pd.DataFrame, column: str, zones, hours: pd.DatetimeIndex) -> dict[str, np.ndarray]:
+    """Return, for each zone, the values of `column` as an array with one value for each hour."""
+    wide = frame.pivot(index="ts", columns="zone", values=column).reindex(hours)
+    return {zone: wide[zone].to_numpy(float) if zone in wide else np.full(len(hours), np.nan) for zone in zones}
+
+
+class Options:
+    """All sites and start hours for one job, with the cost and the CO2. The wear is added for each strategy."""
+
+    def __init__(self, table: pd.DataFrame, t0: pd.Timestamp):
+        self.table = table
+        self.first = ((table["start_ts"] - t0) / pd.Timedelta(hours=1)).to_numpy(int)  # start, in hours after t0
+        self.rows = table.groupby("zone", sort=False).indices                          # zone -> row numbers
+
+
+def choose(options: Options, weights: Weights | None, load: dict, temp: dict, site_rows: dict, job: Job,
+           window: slice) -> pd.Series | None:
+    """Pick the best site and start hour that still fits. Return None if nothing fits.
+
+    `load` is the load of each site for each hour, before this job. The wear of the job depends on it.
+    """
+    fits = np.zeros(len(options.table), dtype=bool)
+    wear_eur, wear_kg = np.zeros(len(options.table)), np.zeros(len(options.table))
+    for zone, rows in options.rows.items():
+        site, first = site_rows[zone], options.first[rows]
+        fits[rows] = _busiest_hour(load[zone], first, job.duration_h) + job.power_kw <= site["capacity_kw"] + 1e-9
+        eur, kg = wear_per_hour(site, None, temp[zone][window], job.power_kw, base_load_kw=load[zone][window])
+        wear_eur[rows] = _window_sums(eur, job.duration_h)[first - window.start]
+        wear_kg[rows] = _window_sums(kg, job.duration_h)[first - window.start]
+    table = options.table.assign(wear_eur=wear_eur, wear_kg_co2e=wear_kg)[fits]
     if weights is None:  # the reference: the home site, as early as possible
         table = table[table["zone"] == HOME_ZONE].sort_values("start_ts")
         return table.iloc[0] if len(table) else None
@@ -100,8 +129,13 @@ def choose(table: pd.DataFrame, weights: Weights | None, used: dict, capacity: d
 
 
 def replay(grid: pd.DataFrame, forecast: pd.DataFrame, sites: pd.DataFrame, jobs: pd.DataFrame,
-           strategies: dict = STRATEGIES, wear_fn=wear_per_hour) -> pd.DataFrame:
-    """Return one row for each job and strategy: where and when it ran, and what it really cost."""
+           strategies: dict = STRATEGIES) -> pd.DataFrame:
+    """Return one row for each job and strategy: where and when it ran, and what it really cost.
+
+    Each strategy has its own copy of the sites. A site starts with the load of the other customers
+    (BASE_UTILISATION). Each job that the strategy places there adds load for its hours.
+    The wear of a job is counted on top of the load that is at the site when the job is placed.
+    """
     frames = {
         "model": forecast[["ts", "zone", "price_eur_mwh", "ci_g_kwh", "temp_c"]],
         "baseline": forecast[["ts", "zone", "price_eur_mwh", "temp_c"]].assign(ci_g_kwh=forecast["ci_baseline"]),
@@ -110,8 +144,12 @@ def replay(grid: pd.DataFrame, forecast: pd.DataFrame, sites: pd.DataFrame, jobs
     kinds = {kind for _, kind in strategies.values()} | {"actual"}
     t0 = jobs["earliest_start"].min()
     n_hours = int((jobs["deadline"].max() - t0) / pd.Timedelta(hours=1))
-    capacity = free_capacity(sites)
-    used = {name: {zone: np.zeros(n_hours) for zone in sites["zone"]} for name in strategies}
+    hours = pd.date_range(t0, periods=n_hours, freq="h")
+    zones = list(sites["zone"])
+    site_rows = {site["zone"]: site for _, site in sites.iterrows()}
+    temp = {kind: _hourly(frames[kind], "temp_c", zones, hours) for kind in kinds}
+    load = {name: {zone: np.full(n_hours, BASE_UTILISATION * site_rows[zone]["capacity_kw"]) for zone in zones}
+            for name in strategies}
 
     rows = []
     for _, day_jobs in jobs.groupby("made_at", sort=True):
@@ -120,17 +158,25 @@ def replay(grid: pd.DataFrame, forecast: pd.DataFrame, sites: pd.DataFrame, jobs
         day = {kind: frames[kind][frames[kind]["ts"].between(first_hour, last_hour)] for kind in kinds}
         for row in day_jobs.itertuples(index=False):
             job = Job(row.power_kw, row.duration_h, row.earliest_start, row.deadline)
-            tables = functools.cache(lambda kind, job=job, day=day: candidates(day[kind], sites, job, wear_fn))
-            real = tables("actual").set_index(["zone", "start_ts"])
+            window = slice(int((job.earliest_start - t0) / pd.Timedelta(hours=1)),
+                           int((job.deadline - t0) / pd.Timedelta(hours=1)))
+            options = functools.cache(lambda kind, job=job, day=day: Options(candidates(day[kind], sites, job, _no_wear), t0))
+            real = options("actual").table.set_index(["zone", "start_ts"])
             for name, (weights, kind) in strategies.items():
-                pick = choose(tables(kind), weights, used[name], capacity, job, t0)
+                pick = choose(options(kind), weights, load[name], temp[kind], site_rows, job, window)
                 result = {"job_id": row.job_id, "made_at": row.made_at, "strategy": name,
                           "power_kw": row.power_kw, "duration_h": row.duration_h}
                 if pick is not None:
+                    zone = pick["zone"]
                     first = int((pick["start_ts"] - t0) / pd.Timedelta(hours=1))
-                    used[name][pick["zone"]][first:first + job.duration_h] += job.power_kw
-                    result |= {"zone": pick["zone"], "start_ts": pick["start_ts"]}
-                    result |= real.loc[(pick["zone"], pick["start_ts"]), VALUE_COLUMNS].to_dict()
+                    span = slice(first, first + job.duration_h)
+                    # What really happened: the real price, carbon and temperature, and the load before this job.
+                    eur, kg = wear_per_hour(site_rows[zone], None, temp["actual"][zone][span], job.power_kw,
+                                            base_load_kw=load[name][zone][span])
+                    load[name][zone][span] += job.power_kw
+                    result |= {"zone": zone, "start_ts": pick["start_ts"]}
+                    result |= real.loc[(zone, pick["start_ts"]), ["cost_eur", "co2_kg"]].to_dict()
+                    result |= {"wear_eur": float(eur.sum()), "wear_kg_co2e": float(kg.sum())}
                 rows.append(result)
     out = pd.DataFrame(rows)
     out["is_mock"] = bool(grid["is_mock"].any())

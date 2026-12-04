@@ -98,3 +98,42 @@ def test_full_site_sends_the_job_to_the_next_best_place():
     placements = replay(grid, forecast, sites, jobs, cheapest)
     # Site A has 100 kW free (half of 200). One job of 80 kW fits. The second job goes to site B.
     assert list(placements["zone"]) == ["A", "B"]
+
+
+def test_wear_of_all_jobs_adds_up_to_the_wear_of_the_final_load(mock_run):
+    """Each job is charged the extra wear on top of the load before it. So the sum over all jobs
+    of a site must be the same as: wear with the final load minus wear with the load at the start."""
+    from src.wear import BASE_UTILISATION, GPU_KW, GPU_PRICE_EUR, HOURS_PER_YEAR, failure_rate, heat_level
+
+    grid, _, sites, _, placements = mock_run
+    placed = placements.dropna(subset=["zone"])
+    for (_, zone), part in placed.groupby(["strategy", "zone"]):
+        site = sites[sites["zone"] == zone].iloc[0]
+        base = BASE_UTILISATION * site["capacity_kw"]
+        hours = pd.date_range(part["start_ts"].min(), periods=24 * 40, freq="h")
+        load = pd.Series(base, index=hours)
+        for job in part.itertuples():
+            load[job.start_ts:job.start_ts + pd.Timedelta(hours=job.duration_h - 1)] += job.power_kw
+        temp = grid[grid["zone"] == zone].set_index("ts")["temp_c"].reindex(hours).to_numpy()
+
+        def failures_per_hour(load_kw, site=site, temp=temp):
+            rate = failure_rate(site["fleet_age_years"], heat_level(load_kw / site["capacity_kw"], temp))
+            return load_kw / GPU_KW * rate / HOURS_PER_YEAR
+
+        expected = ((failures_per_hour(load.to_numpy()) - failures_per_hour(base)) * GPU_PRICE_EUR).sum()
+        assert part["wear_eur"].sum() == pytest.approx(expected, rel=1e-9)
+
+
+def test_second_job_at_the_same_site_and_hours_causes_more_wear():
+    """A site that is already busy gets hotter with one more job. The second job must cost more wear."""
+    ts = pd.date_range("2026-01-01", periods=4, freq="h", tz="UTC")
+    grid = pd.DataFrame({"ts": ts, "zone": "A", "price_eur_mwh": 10.0, "ci_g_kwh": 100.0, "temp_c": 5.0, "is_mock": True})
+    forecast = grid.assign(ci_baseline=100.0, ci_actual=100.0, horizon_h=12, made_at=ts[0] - pd.Timedelta(hours=11))
+    sites = pd.DataFrame({"zone": ["A"], "city": ["a"], "lat": [0], "lon": [0], "base_pue": [1.0],
+                          "fleet_age_years": [3.0], "capacity_kw": [400.0]})
+    jobs = pd.DataFrame({"job_id": [0, 1], "made_at": forecast["made_at"].iloc[0], "power_kw": 80.0, "duration_h": 4,
+                         "earliest_start": ts[0], "deadline": ts[-1] + pd.Timedelta(hours=1)})
+    placements = replay(grid, forecast, sites, jobs, {"Lowest price": (Weights(price=1, carbon=0, wear=0), "model")})
+    first, second = placements["wear_eur"]
+    assert second > first > 0
+    assert placements["cost_eur"].nunique() == 1  # the electricity cost of the two jobs is the same

@@ -31,11 +31,11 @@ The complete rules and our plan for Saturday are in [SUBMISSION.md](SUBMISSION.m
 
 | Strategy | Electricity cost | CO2 from electricity | Hardware wear |
 |---|---|---|---|
-| Lowest price | -41 % | -74 % | -24 % |
-| Lowest carbon | -17 % | -89 % | +15 % |
-| Ours: price, carbon and wear | -33 % | -80 % | -77 % |
+| Lowest price | -41 % | -74 % | -35 % |
+| Lowest carbon | -17 % | -89 % | -1 % |
+| Ours: price, carbon and wear | -33 % | -80 % | -81 % |
 
-**The message.** "Lowest carbon" sends the jobs to clean grids, but it does not see that the hardware there can be old and full. Our router gives up a small part of the carbon saving (80 % in place of 89 %) and cuts the wear by 77 %.
+**The message.** "Lowest carbon" sends the jobs to clean grids, but it does not see that the hardware there can be old and full. So its hardware wear is as high as with "always Frankfurt". Our router gives up a small part of the carbon saving (80 % in place of 89 %) and cuts the wear by 81 %.
 
 ## What is real and what is an assumption
 
@@ -75,7 +75,7 @@ The places and the grid data are real. The PUE, the age of the hardware and the 
 ## Do not say this
 
 - **"Embodied carbon is 30 to 50 % of the emissions of a server."** We found no source for this as a general number. What we found in search results (we did not read the complete documents): Dell's life cycle reports say that the use phase is about 64 % to 71 % of the footprint for one server family, and about 87 % to 91 % for a newer model. So the part from production is about 10 % to 35 %, and it depends on how clean the electricity is. Open the source before you put a number on a slide.
-- **"We reduce embodied carbon by a lot."** In our own numbers, the CO2 in worn hardware is small next to the CO2 of the electricity (132 kg against 10,066 kg for our strategy). The strong wear argument is the cost in EUR, not the CO2.
+- **"We reduce embodied carbon by a lot."** In our own numbers, the CO2 in worn hardware is small next to the CO2 of the electricity (160 kg against 10,042 kg for our strategy). The strong wear argument is the cost in EUR, not the CO2.
 - **"Our AI optimises data centers."** The ranking is plain arithmetic. The two models are the carbon forecast and the wear model. Say what each part does.
 
 ## The video: 45 to 60 seconds
@@ -89,7 +89,7 @@ Before you start the recording: open the app, and select **Sun 22 Nov** in "Day 
 | 1 | 0:00 | The page "Pick a site" is open. Do nothing. | "Which data center is best for a compute job? People look at the price, and sometimes at the carbon. We add a third factor: hardware wear." |
 | 2 | 0:10 | Move the mouse to the line "Run the job in Stockholm" and to the three numbers below it. | "Our tool compares five European sites with real day-ahead prices and a carbon forecast. For this job it says: Stockholm, at three at night. Cheaper and cleaner than Frankfurt, and with less wear." |
 | 3 | 0:25 | Move the slider "Low hardware wear" to 0. The answer changes to Paris. | "Now I set wear to zero. The tool picks Paris: cheap, clean power, but old hardware that fails sooner." |
-| 4 | 0:35 | Select the page "Replay of the last weeks". Point at the three blue bars. | "In a replay of four weeks of real grid data, our choice cut the electricity cost by 33 percent, the CO2 by 80 percent and the wear by 77 percent, against 'always Frankfurt'." |
+| 4 | 0:35 | Select the page "Replay of the last weeks". Point at the three blue bars. | "In a replay of four weeks of real grid data, our choice cut the electricity cost by 33 percent, the CO2 by 80 percent and the wear by 81 percent, against 'always Frankfurt'." |
 | 5 | 0:50 | Select the page "About the data". | "The grid data is real. The sites and the jobs are a scenario. The app shows which is which." |
 
 Check before you record: the app must show the same answers as this table (Stockholm, then Paris) and the same three numbers on the replay page. If a number is different, change the text, not the app.
@@ -101,6 +101,7 @@ How to record and where to put the video: see [SUBMISSION.md](SUBMISSION.md).
 The organisers pick some teams for a live demo on Saturday at 16:30. Use the same five scenes. Add these two points:
 
 - After scene 3, move the slider back to 5. Then open "The day, hour by hour" and show the grey area: the tool picks the hour, not only the site.
+- After that, open "How full is each site?" and set Stockholm to 95. The answer changes to Oslo: the tool does not send a job to a site that is full.
 - After scene 4, show "Where the jobs ran": the strategy "Lowest carbon" sends half of the load to Paris. Our strategy sends it to Stockholm and Oslo.
 
 ## Sources

@@ -75,3 +75,18 @@ def test_the_wear_weight_changes_the_ranking():
     job = Job(50.0, 2, ts[0], ts[-1] + pd.Timedelta(hours=1))
     best = rank(job, Weights(price=0, carbon=0, wear=1), frame, sites).iloc[0]
     assert best["zone"] == "NEW"
+
+
+def test_wear_is_higher_at_a_site_that_is_already_busy():
+    site = pd.Series({"zone": "X", "capacity_kw": 400.0, "fleet_age_years": 3.0})
+    quiet, _ = wear_per_hour(site, None, [5.0], 50.0, base_load_kw=100.0)
+    busy, _ = wear_per_hour(site, None, [5.0], 50.0, base_load_kw=300.0)
+    assert busy[0] > quiet[0] > 0
+
+
+def test_load_for_each_hour_gives_the_same_wear_as_one_call_for_each_hour():
+    site = pd.Series({"zone": "X", "capacity_kw": 400.0, "fleet_age_years": 3.0})
+    loads, temps = np.array([100.0, 200.0, 300.0]), np.array([5.0, 20.0, 30.0])
+    together, _ = wear_per_hour(site, None, temps, 50.0, base_load_kw=loads)
+    one_by_one = [wear_per_hour(site, None, [t], 50.0, base_load_kw=load)[0][0] for load, t in zip(loads, temps, strict=True)]
+    assert np.allclose(together, one_by_one)

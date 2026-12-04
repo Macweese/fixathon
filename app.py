@@ -51,12 +51,14 @@ def load_replay(is_mock: bool):
 
 
 @st.cache_data
-def job_tables(day, power_kw: float, duration_h: int, first_hour: int, last_hour: int):
+def job_tables(day, power_kw: float, duration_h: int, first_hour: int, last_hour: int, busy: tuple):
     """Return (plan table, real table) for one job: every site and start hour.
 
     The plan table uses what was known on the day before. The real table uses what happened.
+    `busy` is the share of each site that other customers use, in the order of the site table.
     """
     grid, forecast, sites = load_data()
+    sites = sites.assign(base_load_kw=sites["capacity_kw"] * busy)  # the wear model reads this column
     plan = forecast[forecast["made_at"] == day]
     day_start = plan["ts"].min()
     job = Job(power_kw, duration_h, day_start + pd.Timedelta(hours=first_hour), day_start + pd.Timedelta(hours=last_hour))
@@ -170,6 +172,11 @@ with st.sidebar:
     weights = Weights(price=st.slider("Low price", 0, 10, 5), carbon=st.slider("Low carbon", 0, 10, 5),
                       wear=st.slider("Low hardware wear", 0, 10, 5))
     st.caption("0 = not important. 10 = very important. Only the ratio between the three values matters.")
+    with st.expander("How full is each site?"):
+        st.caption("The share of each site that other customers use, in %. A full site runs hotter, so one more job "
+                   "causes more wear there. 50 % for all sites is our assumption.")
+        busy = tuple(st.slider(city[zone], 0, 95, round(100 * BASE_UTILISATION), step=5, key=f"busy_{zone}") / 100
+                     for zone in sites["zone"])
 
 if last_hour - first_hour < duration_h:
     st.warning("The time window is shorter than the job. Make the window longer or the job shorter.")
@@ -178,8 +185,8 @@ if weights.price + weights.carbon + weights.wear == 0:
     st.warning("Set one weight or more above zero.")
     st.stop()
 
-plan_table, real_table = job_tables(day, power_kw, duration_h, first_hour, last_hour)
-free_kw = sites.set_index("zone")["capacity_kw"] * (1 - BASE_UTILISATION)
+plan_table, real_table = job_tables(day, power_kw, duration_h, first_hour, last_hour, busy)
+free_kw = sites.set_index("zone")["capacity_kw"] * (1 - pd.Series(busy, index=sites["zone"]))
 plan_table = plan_table[plan_table["zone"].map(free_kw) >= power_kw]  # the job must fit in the free part of the site
 if plan_table.empty:
     st.warning("There is no data for this day and time window, or no site has enough free capacity.")
@@ -252,6 +259,8 @@ with about_tab:
         ["Failure rate of GPUs by age and heat", "Learned from real data", "Titan supercomputer GPU lifetimes (Oak Ridge)"],
         ["From a site to a heat level", "Assumption", "Our formula: load of the site and outside temperature"],
         ["PUE, age of the hardware, capacity of each site", "Assumption", "config/sites.csv: a scenario that we invented"],
+        ["Load of other customers at each site", "Assumption",
+         f"{BASE_UTILISATION:.0%} of each site. Change it in the sidebar: \"How full is each site?\""],
         ["Price of a GPU", "Assumption", f"{GPU_PRICE_EUR:,} EUR"],
         ["Customer jobs in the replay", "Assumption", "Invented, with a fixed random seed"],
     ], columns=["Input", "Type", "Source"]))
