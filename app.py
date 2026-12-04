@@ -1,0 +1,272 @@
+"""The app: pick the best data center site and start hour for one compute job.
+
+Run:  streamlit run app.py
+
+The app reads data/grid.parquet, data/forecast.parquet and data/replay.parquet.
+If the files are not there, it makes MOCK data and shows a clear warning.
+"""
+
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+from plotly.subplots import make_subplots
+
+from src import replay as replay_module
+from src.advice import best_per_site, change_pct, explain, reference_row
+from src.contracts import FORECAST_PATH, GRID_PATH, ZONES, Job, Weights, load_forecast, load_grid, load_sites
+from src.forecast import MARKET_TZ, backtest, scores
+from src.mock import make_mock_grid
+from src.rank import candidates, score
+from src.wear import BASE_UTILISATION, GPU_PRICE_EUR, HAZARD_SCALE, wear_per_hour
+
+# One fixed colour for each site, in all charts.
+SITE_COLOUR = dict(zip(ZONES, ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"], strict=True))
+NEUTRAL, HIGHLIGHT = "#9c9c9c", "#257de0"
+MAIN_STRATEGIES = ["Lowest price", "Lowest carbon", replay_module.OURS]
+FACTOR_TITLES = {"cost_eur": "Electricity cost (EUR)", "co2_kg": "CO2 from electricity (kg)",
+                 "wear_eur": "Hardware wear (EUR)"}
+
+st.set_page_config(page_title="Best data center for your job", layout="wide")
+
+
+# --- Data ----------------------------------------------------------------------------------
+@st.cache_data
+def load_data():
+    """Return (grid, forecast, sites). Use mock data if the real files are not there."""
+    sites = load_sites()
+    if GRID_PATH.exists() and FORECAST_PATH.exists():
+        return load_grid(), load_forecast(), sites
+    grid = make_mock_grid(days=30)
+    return grid, backtest(grid, days=8), sites
+
+
+@st.cache_data
+def load_replay(is_mock: bool):
+    """Return the replay results. Real data: read the file. Mock data: run a short replay now."""
+    if not is_mock and replay_module.REPLAY_PATH.exists():
+        return pd.read_parquet(replay_module.REPLAY_PATH)
+    grid, forecast, sites = load_data()
+    days = replay_module.complete_days(forecast)[-7:]
+    return replay_module.replay(grid, forecast, sites, replay_module.make_jobs(forecast, days))
+
+
+@st.cache_data
+def job_tables(day, power_kw: float, duration_h: int, first_hour: int, last_hour: int):
+    """Return (plan table, real table) for one job: every site and start hour.
+
+    The plan table uses what was known on the day before. The real table uses what happened.
+    """
+    grid, forecast, sites = load_data()
+    plan = forecast[forecast["made_at"] == day]
+    day_start = plan["ts"].min()
+    job = Job(power_kw, duration_h, day_start + pd.Timedelta(hours=first_hour), day_start + pd.Timedelta(hours=last_hour))
+    real_hours = grid[grid["ts"].between(plan["ts"].min(), plan["ts"].max())]
+    return candidates(plan, sites, job, wear_per_hour), candidates(real_hours, sites, job, wear_per_hour)
+
+
+def local_time(ts) -> str:
+    return pd.Timestamp(ts).tz_convert(MARKET_TZ).strftime("%a %d %b, %H:%M")
+
+
+# --- Charts --------------------------------------------------------------------------------
+def factor_chart(per_site: pd.DataFrame, city: dict) -> go.Figure:
+    """Three small bar charts: the cost, the CO2 and the wear of the best start at each site."""
+    figure = make_subplots(rows=1, cols=3, subplot_titles=list(FACTOR_TITLES.values()), horizontal_spacing=0.08)
+    for column_number, column in enumerate(FACTOR_TITLES, start=1):
+        figure.add_trace(
+            go.Bar(x=[city[zone] for zone in per_site["zone"]], y=per_site[column],
+                   marker={"color": [SITE_COLOUR[zone] for zone in per_site["zone"]], "cornerradius": 4},
+                   text=per_site[column].map("{:,.1f}".format), textposition="outside", cliponaxis=False,
+                   hovertemplate="%{x}: %{y:,.2f}<extra></extra>", showlegend=False),
+            row=1, col=column_number,
+        )
+    figure.update_yaxes(rangemode="tozero", showgrid=True, gridcolor="rgba(128,128,128,0.2)")
+    figure.update_layout(height=320, margin={"l": 10, "r": 10, "t": 50, "b": 10}, bargap=0.35)
+    return figure
+
+
+def timeline_chart(plan: pd.DataFrame, column: str, title: str, best: pd.Series, duration_h: int, city: dict) -> go.Figure:
+    """One line for each site over the hours of the day. The chosen time window is grey."""
+    figure = go.Figure()
+    for zone in ZONES:
+        part = plan[plan["zone"] == zone].sort_values("ts")
+        chosen = zone == best["zone"]
+        figure.add_trace(go.Scatter(
+            x=part["ts"].dt.tz_convert(MARKET_TZ), y=part[column], name=city[zone], mode="lines",
+            line={"color": SITE_COLOUR[zone], "width": 4 if chosen else 2},
+            hovertemplate="%{y:,.0f}<extra>" + city[zone] + "</extra>",
+        ))
+    start = best["start_ts"].tz_convert(MARKET_TZ)
+    figure.add_vrect(x0=start, x1=start + pd.Timedelta(hours=duration_h), fillcolor="rgba(128,128,128,0.18)",
+                     line_width=0, annotation_text="the job runs here", annotation_position="top left")
+    figure.update_layout(title=title, height=320, margin={"l": 10, "r": 10, "t": 50, "b": 10}, hovermode="x unified",
+                         legend={"orientation": "h", "y": -0.25})
+    figure.update_xaxes(tickformat="%H:%M", title_text="Hour of the day (Central European time)")
+    figure.update_yaxes(rangemode="tozero", gridcolor="rgba(128,128,128,0.2)")
+    return figure
+
+
+def replay_chart(table: pd.DataFrame) -> go.Figure:
+    """Three small bar charts: the change of each strategy against the reference, in percent."""
+    measures = {"cost_eur_vs_ref_pct": "Electricity cost", "co2_kg_vs_ref_pct": "CO2 from electricity",
+                "wear_eur_vs_ref_pct": "Hardware wear"}
+    rows = table.loc[[name for name in MAIN_STRATEGIES if name in table.index]].iloc[::-1]
+    colours = [HIGHLIGHT if name == replay_module.OURS else NEUTRAL for name in rows.index]
+    figure = make_subplots(rows=1, cols=3, subplot_titles=[f"{name}, change in %" for name in measures.values()],
+                           shared_yaxes=True, horizontal_spacing=0.04)
+    for column_number, column in enumerate(measures, start=1):
+        figure.add_trace(
+            go.Bar(y=rows.index, x=rows[column], orientation="h", marker={"color": colours, "cornerradius": 4},
+                   text=rows[column].map("{:+.0f} %".format), textposition="outside", cliponaxis=False,
+                   hovertemplate="%{y}: %{x:+.1f} %<extra></extra>", showlegend=False),
+            row=1, col=column_number,
+        )
+        # Leave room for the number labels at the ends of the bars.
+        low, high = min(rows[column].min(), 0), max(rows[column].max(), 0)
+        room = 0.3 * max(high - low, 1)
+        figure.update_xaxes(range=[low - room, high + room], row=1, col=column_number)
+    figure.update_xaxes(zeroline=True, zerolinecolor="rgba(128,128,128,0.8)", gridcolor="rgba(128,128,128,0.2)")
+    figure.update_layout(height=280, margin={"l": 10, "r": 30, "t": 50, "b": 10}, bargap=0.35)
+    return figure
+
+
+def share_chart(share: pd.DataFrame, city: dict) -> go.Figure:
+    """One bar for each strategy: the share of the job energy that went to each site."""
+    share = share.iloc[::-1]
+    figure = go.Figure()
+    for zone in [zone for zone in ZONES if zone in share.columns]:
+        figure.add_trace(go.Bar(y=share.index, x=share[zone], name=city[zone], orientation="h",
+                                marker={"color": SITE_COLOUR[zone], "line": {"color": "rgba(255,255,255,1)", "width": 2}},
+                                hovertemplate="%{y}: %{x:.0f} % in " + city[zone] + "<extra></extra>"))
+    figure.update_layout(barmode="stack", height=320, margin={"l": 10, "r": 10, "t": 30, "b": 10},
+                         xaxis_title="Share of the job energy, in %", legend={"orientation": "h", "y": -0.25, "traceorder": "normal"})
+    return figure
+
+
+# --- Page ----------------------------------------------------------------------------------
+grid, forecast, sites = load_data()
+city = dict(zip(sites["zone"], sites["city"], strict=True))
+is_mock = bool(grid["is_mock"].any())
+
+st.title("Best data center for your compute job")
+st.caption("We rank five European sites by electricity price, carbon emissions and hardware wear. You set the weights.")
+if is_mock:
+    st.error("MOCK DATA. The prices, the carbon values and the temperatures on this page are invented. "
+             "Run `python -m src.build_grid`, `python -m src.forecast` and `python -m src.replay` to get real data.")
+
+days = replay_module.complete_days(forecast)
+if not days:
+    st.error("The forecast file has no complete day. Run `python -m src.forecast` again.")
+    st.stop()
+day_start = forecast.groupby("made_at")["ts"].min()
+
+with st.sidebar:
+    st.header("Your job")
+    day = st.selectbox("Day of the job", days[::-1], format_func=lambda d: local_time(day_start[d])[:10])
+    power_kw = st.number_input("Power (kW of IT load)", min_value=1.0, max_value=150.0, value=50.0, step=5.0)
+    duration_h = st.slider("Duration (hours)", 1, 23, 4)
+    first_hour, last_hour = st.slider("The job can run between these hours of the day", 0, 24, (0, 24))
+    st.header("What is important to you?")
+    weights = Weights(price=st.slider("Low price", 0, 10, 5), carbon=st.slider("Low carbon", 0, 10, 5),
+                      wear=st.slider("Low hardware wear", 0, 10, 5))
+    st.caption("0 = not important. 10 = very important. Only the ratio between the three values matters.")
+
+if last_hour - first_hour < duration_h:
+    st.warning("The time window is shorter than the job. Make the window longer or the job shorter.")
+    st.stop()
+if weights.price + weights.carbon + weights.wear == 0:
+    st.warning("Set one weight or more above zero.")
+    st.stop()
+
+plan_table, real_table = job_tables(day, power_kw, duration_h, first_hour, last_hour)
+free_kw = sites.set_index("zone")["capacity_kw"] * (1 - BASE_UTILISATION)
+plan_table = plan_table[plan_table["zone"].map(free_kw) >= power_kw]  # the job must fit in the free part of the site
+if plan_table.empty:
+    st.warning("There is no data for this day and time window, or no site has enough free capacity.")
+    st.stop()
+ranked = score(plan_table, weights)
+best, reference = ranked.iloc[0], reference_row(plan_table)
+per_site = best_per_site(ranked).set_index("zone").reindex([zone for zone in ZONES if zone in set(ranked["zone"])]).reset_index()
+
+pick_tab, replay_tab, about_tab = st.tabs(["Pick a site", "Replay of the last weeks", "About the data"])
+
+with pick_tab:
+    st.subheader(f"Run the job in {city[best['zone']]}, start {local_time(best['start_ts'])}")
+    st.write(explain(best, reference, city))
+    columns = st.columns(4)
+    for box, (column, title) in zip(columns, FACTOR_TITLES.items(), strict=False):
+        delta = None if reference is None else change_pct(best[column], reference[column])
+        box.metric(title, f"{best[column]:,.1f}", None if delta is None or pd.isna(delta) else f"{delta:+.0f} % vs Frankfurt now",
+                   delta_color="inverse")
+    columns[3].metric("CO2 in worn hardware (kg)", f"{best['wear_kg_co2e']:,.2f}")
+    st.caption("The plan uses what was known at 13:00 UTC on the day before: the day-ahead prices (real) and our carbon forecast. "
+               "Times are Central European time.")
+
+    real = real_table[(real_table["zone"] == best["zone"]) & (real_table["start_ts"] == best["start_ts"])]
+    if len(real):
+        real = real.iloc[0]
+        st.info(f"**What really happened on that day:** the job caused {real['co2_kg']:,.1f} kg CO2 from electricity. "
+                f"Our forecast said {best['co2_kg']:,.1f} kg. The electricity cost was {real['cost_eur']:,.1f} EUR, as planned.")
+
+    st.subheader("The best start at each site")
+    st.plotly_chart(factor_chart(per_site, city), width="stretch")
+
+    st.subheader("The day, hour by hour")
+    plan_day = forecast[forecast["made_at"] == day]
+    left, right = st.columns(2)
+    left.plotly_chart(timeline_chart(plan_day, "price_eur_mwh", "Day-ahead price (EUR/MWh)", best, duration_h, city),
+                      width="stretch")
+    right.plotly_chart(timeline_chart(plan_day, "ci_g_kwh", "Carbon intensity forecast (g CO2e/kWh)", best, duration_h, city),
+                       width="stretch")
+
+    with st.expander("Table: the best start at each site"):
+        table = per_site.assign(site=per_site["zone"].map(city), start=per_site["start_ts"].map(local_time))
+        st.dataframe(table[["site", "start", "cost_eur", "co2_kg", "wear_eur", "wear_kg_co2e", "score"]].round(2),
+                     hide_index=True, width="stretch")
+
+with replay_tab:
+    placements = load_replay(is_mock)
+    totals = replay_module.summary(placements)
+    n_days, n_jobs = placements["made_at"].nunique(), int(totals["jobs"].iloc[0])
+    st.subheader(f"{n_jobs} invented jobs over {n_days} days, with real grid data" if not is_mock
+                 else f"{n_jobs} invented jobs over {n_days} days, with MOCK grid data")
+    st.write("Each strategy placed the same jobs. Each site has a capacity limit. "
+             "The bars show the change against the strategy **Always Frankfurt, start at once**. Lower is better.")
+    shown = [name for name in [replay_module.REFERENCE, *MAIN_STRATEGIES] if name in totals.index]
+    st.plotly_chart(replay_chart(totals), width="stretch")
+    st.caption("The customer jobs are invented. The hardware wear comes from a model with strong assumptions (see About the data).")
+    st.subheader("Where the jobs ran")
+    st.plotly_chart(share_chart(replay_module.site_share(placements).loc[shown], city), width="stretch")
+    with st.expander("Table: the totals for each strategy"):
+        st.dataframe(totals.loc[shown, ["jobs", "cost_eur", "co2_kg", "wear_eur", "wear_kg_co2e", "total_eur", "total_kg"]].round(0),
+                     width="stretch")
+
+with about_tab:
+    st.subheader("What is real and what is an assumption")
+    st.table(pd.DataFrame([
+        ["Day-ahead prices", "MOCK" if is_mock else "Real", "ENTSO-E, read with the Rebase Grid API"],
+        ["Carbon intensity", "MOCK" if is_mock else "Calculated from real data",
+         "Real generation for each fuel (ENTSO-E) x emission factors (IPCC 2014). Imports are not counted."],
+        ["Carbon forecast", "Model", "LightGBM, tested on days that it did not see (table below)"],
+        ["Outside temperature", "MOCK" if is_mock else "Real", "Open-Meteo"],
+        ["Failure rate of GPUs by age and heat", "Learned from real data", "Titan supercomputer GPU lifetimes (Oak Ridge)"],
+        ["From a site to a heat level", "Assumption", "Our formula: load of the site and outside temperature"],
+        ["PUE, age of the hardware, capacity of each site", "Assumption", "config/sites.csv: a scenario that we invented"],
+        ["Price of a GPU", "Assumption", f"{GPU_PRICE_EUR:,} EUR"],
+        ["Customer jobs in the replay", "Assumption", "Invented, with a fixed random seed"],
+    ], columns=["Input", "Type", "Source"]))
+    st.write(f"The wear numbers are a worst case: the Titan GPUs were weak hardware. Scale in use: {HAZARD_SCALE}.")
+    st.subheader("How good is the carbon forecast?")
+    st.write("Mean error in g CO2e/kWh on the days in this app. The baseline is the simple rule "
+             "\"the same as the newest known day\".")
+    st.dataframe(scores(forecast), hide_index=True, width="stretch")
+    st.subheader("Does the better forecast change the result?")
+    st.write("The same strategy (lowest carbon) in the replay, with three different carbon forecasts. "
+             "The perfect forecast is not possible in real life. It shows the limit.")
+    forecast_rows = {"Lowest carbon, simple forecast": "The simple rule (baseline)", "Lowest carbon": "Our model",
+                     "Lowest carbon, perfect forecast": "Perfect forecast"}
+    replay_totals = replay_module.summary(load_replay(is_mock))
+    known = [name for name in forecast_rows if name in replay_totals.index]
+    st.dataframe(replay_totals.loc[known, ["co2_kg", "cost_eur"]].rename(index=forecast_rows).round(0), width="stretch")
+    st.subheader("The sites")
+    st.dataframe(sites, hide_index=True, width="stretch")
