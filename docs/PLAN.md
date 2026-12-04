@@ -37,14 +37,15 @@ We must be honest about this in the pitch. The brief asks for it.
 | Generation by fuel type | Real data (Rebase Grid API) |
 | Emission factor per fuel | Published values (IPCC) |
 | Outside temperature | Real data (Open-Meteo) |
-| Hardware failures | Real data (Backblaze Drive Stats) |
+| Hardware failures | Real data (Titan supercomputer GPU lifetimes, Oak Ridge National Laboratory) |
+| How much heat adds to wear | Our assumption (the Titan data has no temperature values) |
 | Cooling model (PUE) | Our assumption |
 | Age, size and load of each data center | Our assumption (a scenario) |
 
 ## Not checked yet
 
 - **Rebase API:** we did not confirm that price and generation data exist for all five zones. Task Q4 checks this.
-- **Wear and temperature:** the link between temperature and drive failure can be weak in the Backblaze data. Job L2 checks this first.
+- **Wear and temperature:** the Titan data shows that GPUs in the warmer positions of a cabinet fail more often. It has no temperature values. A formula that links degrees to wear is our assumption. Job L2 checks how large the effect is. The sources that we checked are in [research/wear-sources.md](research/wear-sources.md).
 - **"Embodied carbon is 30-50 % of server emissions":** this number came from an AI chat. Find a real source before it goes on a slide (task Q12).
 
 ## Shared formats
@@ -93,7 +94,7 @@ Each task is also an issue on the Kanban board, after the repo owner does the st
 | Q7 | **Fetch the temperature.** A script that gets hourly temperature for the five cities from the Open-Meteo archive API. No API key is necessary. | The script returns a table with `ts, zone, temp_c`. | Q5 |
 | Q8 | **Make the app skeleton.** A Streamlit app with inputs (power in kW, duration, deadline), three sliders and a results table. It uses the mock data. | `streamlit run app.py` shows a ranked table. | Q3, Q9 |
 | Q9 | **Make ranker version 0.** For each site and start hour, compute cost and CO2. Scale each factor to the range 0 to 1. Multiply by the slider weights and add. Use a fixed number for wear for now. | `rank()` returns a sorted table from mock data. | Q3 |
-| Q10 | **Start the Backblaze download.** Download one quarter of Drive Stats data (it is some GB, so start early). Write a script that keeps all failed drives and a random 2 % of the other drives. | A small file (less than 200 MB) exists on one computer and the script is in the repo. | - |
+| Q10 | **Get the Titan GPU data.** Download the folder `data/` from https://github.com/olcf/TitanGPULife (the files are small). Load `gc_summary_loc.csv` with pandas. It has one row for each GPU. | A script prints about 30,200 GPUs, about 100,900 GPU-years (the sum of the column `years`) and about 5,100 failed GPUs (the column `dead`). | - |
 | Q11 | **Make the baseline forecast.** "The value at this hour tomorrow = the value at this hour today." Also write a function for the mean absolute error. | We have a number that the ML forecast must beat. It is also the backup if the ML forecast is not ready. | Q3 |
 | Q12 | **Start the pitch.** One page: the problem, our idea, the table "real and assumed". Find a real source for the embodied carbon number. | `docs/PITCH.md` exists. | - |
 | Q13 | **Read the submission rules.** What do we hand in? How long is the video? When is the deadline? | The answers are at the top of `docs/PITCH.md`. | - |
@@ -104,7 +105,7 @@ Each task is also an issue on the Kanban board, after the repo owner does the st
 |---|---|
 | Person 1 | Q1, then Q2, then Q3, then Q9 |
 | Person 2 | Q4, then Q6, then Q7, then Q11 |
-| Person 3 | Q13, then Q10 (start the download), then Q5, then Q12, then Q8 |
+| Person 3 | Q13, then Q10, then Q5, then Q12, then Q8 |
 
 ---
 
@@ -144,14 +145,17 @@ Start **L2** and **L1** now. Their research stage does not need the quick tasks.
 This is the part of the project with the most risk. Start it first.
 
 - **Goal:** the function `wear(zone, ts, load_kw)` that returns a cost in EUR and in kg CO2e.
+- **Start from:** [research/wear-sources.md](research/wear-sources.md). It lists the sources that are checked, and what they do not show.
 - **The idea:**
-  1. Train a model on Backblaze data: the chance that a drive fails, from its temperature and its age.
-  2. Use the real outside temperature and our cooling assumption to get the temperature inside each data center.
-  3. More load and more heat give a higher chance of failure. Multiply the extra chance by the price of new hardware (EUR) and by the CO2 to make new hardware (kg CO2e).
+  1. Fit a survival model on the Titan data: the chance that a GPU fails, from its age, its batch (`old` or `new`) and its position in the cabinet (`cage`). The position is our stand-in for heat: the study found that GPUs far from the cool air fail more often.
+  2. Give each site a GPU fleet with an age (our assumption). Use the real outside temperature and our cooling assumption to say how hot each site runs.
+  3. Each job hour uses a part of the remaining life of the GPUs. It uses more at a hot site and at high load. Multiply the used part by the price of a new GPU (EUR) and by the CO2 to make a new GPU (kg CO2e). Keep EUR and kg CO2e as two separate numbers.
 - **Research first:**
-  - **Is the temperature effect in the Backblaze data strong enough to use?** Backblaze wrote in 2014 that they found almost no link in their normal temperature range. Test this on the data before you build anything.
-  - If the effect is weak, select a backup plan: (a) a model that uses age and operating hours, where each job uses a part of the remaining life, or (b) a formula from published research (for example the Arrhenius model), marked clearly as an assumption.
-  - What is a sensible value for the embodied CO2 and the price of one server? Give sources.
+  - **How large is the difference in failure risk between the cabinet positions?** Calculate it from the data. The repo has R and Python code that does this.
+  - After 2016, most Titan failures came from one defect (corrosion) in GPUs from 2012. Is the data still a fair model for modern GPUs? How do we say this honestly in the pitch?
+  - The data cannot give a formula from degrees to wear. Select one from published research (for example the Arrhenius model) and mark it clearly as an assumption.
+  - What is a sensible value for the price and the embodied CO2 of one GPU? Give sources.
+  - Backup plan: a model that uses only the age of the GPU.
 - **Decision point:** the research must end with a question for a person: the main plan or a backup plan? The pipeline stops there and waits for the answer. Answer it at hour 6 at the latest.
 - **Done when:** `wear()` returns different, sensible values for a hot old site and a cool new site, and the research note says which parts are real data and which are assumptions.
 - **Needs:** Q10 for the build phase. Nothing for the research phase.
