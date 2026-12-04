@@ -23,7 +23,7 @@ These are proposals. Change them in the first 30 minutes if the team does not ag
 | Topic | Decision |
 |---|---|
 | Track | Track 3 (Rebase Energy) |
-| Sites | Stockholm `SE3`, Oslo `NO1`, Paris `FR`, Frankfurt `DE-LU`, Warsaw `PL` |
+| Sites | Stockholm `SE-SE3`, Oslo `NO-NO1`, Paris `FR`, Frankfurt `DE-LU`, Warsaw `PL` (the zone ids of the Rebase Grid API) |
 | Tools | Python, pandas, LightGBM, Streamlit. One repo. |
 | Where the AI is | The forecast model and the wear model. The ranker is simple math, and we say so. |
 
@@ -56,12 +56,14 @@ All tasks use these formats. Then each person can work alone, and the parts fit 
 | Column | Meaning |
 |---|---|
 | `ts` | Start of the hour, in UTC |
-| `zone` | For example `SE3` |
+| `zone` | For example `SE-SE3` |
 | `price_eur_mwh` | Day-ahead price |
 | `ci_g_kwh` | Carbon intensity, gram CO2e per kWh |
 | `temp_c` | Outside temperature at the site |
 
 **`data/forecast.parquet`** - the same columns as above (without `temp_c`), plus `horizon_h` (how many hours ahead the forecast was made).
+
+Both tables also have the column `is_mock`: `True` for invented data, `False` for real data.
 
 **`config/sites.csv`** - a small file that we commit. One row for each site: `zone, city, lat, lon, base_pue, fleet_age_years, capacity_kw`.
 
