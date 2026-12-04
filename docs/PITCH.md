@@ -77,7 +77,7 @@ The places and the grid data are real. The PUE, the age of the hardware and the 
 ## Do not say this
 
 - **"Embodied carbon is 30 to 50 % of the emissions of a server."** We found no source for this as a general number. What we found in search results (we did not read the complete documents): Dell's life cycle reports say that the use phase is about 64 % to 71 % of the footprint for one server family, and about 87 % to 91 % for a newer model. So the part from production is about 10 % to 35 %, and it depends on how clean the electricity is. Open the source before you put a number on a slide.
-- **"We reduce embodied carbon by a lot."** In our own numbers, the CO2 in worn hardware is small next to the CO2 of the electricity (132 kg against 10,067 kg for our strategy). The strong wear argument is the cost in EUR, not the CO2.
+- **"We reduce embodied carbon by a lot."** In our own numbers, the CO2 in worn hardware is small next to the CO2 of the electricity (132 kg against 10,066 kg for our strategy). The strong wear argument is the cost in EUR, not the CO2.
 - **"Our AI optimises data centers."** The ranking is plain arithmetic. The two models are the carbon forecast and the wear model. Say what each part does.
 
 ## Plan for the video
