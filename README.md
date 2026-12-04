@@ -9,6 +9,8 @@ A tool that helps a customer pick the best data center for a compute job.
 2. [docs/PLAN.md](docs/PLAN.md) - what we build, and the list of tasks.
 3. [docs/AI_AGENTS.md](docs/AI_AGENTS.md) - the AI agents that research, build and review, and how to make the task board.
 4. [docs/AUTOMATION.md](docs/AUTOMATION.md) - the workflows that run on GitHub by themselves: tests, review, and CI failure reports.
+5. [docs/SUBMISSION.md](docs/SUBMISSION.md) - what we hand in, the deadline (Saturday 16:00) and the plan for Saturday.
+6. [docs/PITCH.md](docs/PITCH.md) - the pitch, the text for the video, and the questions that a judge can ask.
 
 ## Run it
 

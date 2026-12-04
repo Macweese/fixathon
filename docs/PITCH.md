@@ -4,17 +4,15 @@ A first draft, written by an AI session. The team must read it, change it and sa
 
 ## What we hand in (task Q13)
 
-From the Fixathon brief:
-
-> Your submission should explain the problem, your proposed solution and what your prototype demonstrates, supported by a short video and relevant documentation or demo links.
+The complete rules and our plan for Saturday are in [SUBMISSION.md](SUBMISSION.md).
 
 | Question | Answer |
 |---|---|
-| What do we hand in? | An explanation (problem, solution, what the prototype shows), a short video, and links to the documentation or a demo |
-| Which track? | Track 3: Rebase Energy |
-| How long is the video? | **NOT KNOWN. Ask the organisers.** |
-| When is the deadline? | **NOT KNOWN. Ask the organisers.** |
-| Where do we hand it in? | **NOT KNOWN. Ask the organisers.** |
+| What do we hand in? | A Google Slides deck with six slides, a demo video with a voice, and a link to the prototype |
+| Which track? | Track 3: Rebase Energy. The name of the deck is `TeamName_Energy_Track3`. |
+| How long is the video? | 45 to 60 seconds |
+| When is the deadline? | Saturday 5 December 2026, 16:00, Stockholm time. There are no extensions. |
+| Where do we hand it in? | In a Google Form. The organisers give the link on 5 December. One person fills it in for the team. |
 
 ## The pitch in one minute
 
@@ -80,14 +78,30 @@ The places and the grid data are real. The PUE, the age of the hardware and the 
 - **"We reduce embodied carbon by a lot."** In our own numbers, the CO2 in worn hardware is small next to the CO2 of the electricity (132 kg against 10,066 kg for our strategy). The strong wear argument is the cost in EUR, not the CO2.
 - **"Our AI optimises data centers."** The ranking is plain arithmetic. The two models are the carbon forecast and the wear model. Say what each part does.
 
-## Plan for the video
+## The video: 45 to 60 seconds
 
-1. The problem, in two sentences.
-2. Open the app. Put in a job. Show the best site and the sentence that explains it.
-3. Move the wear slider to zero. Show that the best site changes.
-4. Show "What really happened": the forecast next to the real value.
-5. Open the replay page. Show the three bars for our strategy.
-6. Open "About the data". Say in one sentence what is real and what is an assumption.
+The text has about 130 words. Speak slowly. If you are at 60 seconds before the end, cut scene 5.
+
+Before you start the recording: open the app, and select **Sun 22 Nov** in "Day of the job". Do not change the other inputs (50 kW, 4 hours).
+
+| Scene | Time | What you do on the screen | What you say |
+|---|---|---|---|
+| 1 | 0:00 | The page "Pick a site" is open. Do nothing. | "Which data center is best for a compute job? People look at the price, and sometimes at the carbon. We add a third factor: hardware wear." |
+| 2 | 0:10 | Move the mouse to the line "Run the job in Stockholm" and to the three numbers below it. | "Our tool compares five European sites with real day-ahead prices and a carbon forecast. For this job it says: Stockholm, at three at night. Cheaper and cleaner than Frankfurt, and with less wear." |
+| 3 | 0:25 | Move the slider "Low hardware wear" to 0. The answer changes to Paris. | "Now I set wear to zero. The tool picks Paris: cheap, clean power, but old hardware that fails sooner." |
+| 4 | 0:35 | Select the page "Replay of the last weeks". Point at the three blue bars. | "In a replay of four weeks of real grid data, our choice cut the electricity cost by 33 percent, the CO2 by 80 percent and the wear by 77 percent, against 'always Frankfurt'." |
+| 5 | 0:50 | Select the page "About the data". | "The grid data is real. The sites and the jobs are a scenario. The app shows which is which." |
+
+Check before you record: the app must show the same answers as this table (Stockholm, then Paris) and the same three numbers on the replay page. If a number is different, change the text, not the app.
+
+How to record and where to put the video: see [SUBMISSION.md](SUBMISSION.md).
+
+## The live demo: 2 minutes
+
+The organisers pick some teams for a live demo on Saturday at 16:30. Use the same five scenes. Add these two points:
+
+- After scene 3, move the slider back to 5. Then open "The day, hour by hour" and show the grey area: the tool picks the hour, not only the site.
+- After scene 4, show "Where the jobs ran": the strategy "Lowest carbon" sends half of the load to Paris. Our strategy sends it to Stockholm and Oslo.
 
 ## Sources
 
