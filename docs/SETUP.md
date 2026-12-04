@@ -271,6 +271,9 @@ Ask the team. Do not lose an hour to a Git problem.
 
 ## Part 5: Work with an AI helper
 
+The repo has ready-made AI agents for research, build and review. [AI_AGENTS.md](AI_AGENTS.md) explains how to use them.
+The rules below are for all AI tools.
+
 1. Give the AI one task at a time. Give it the task ID.
 2. Tell it where to work. Example:
 

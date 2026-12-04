@@ -16,3 +16,6 @@ data/
 .vscode/
 .idea/
 .DS_Store
+
+# Personal Claude Code settings
+.claude/settings.local.json

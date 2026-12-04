@@ -80,6 +80,7 @@ rank(job, weights) -> DataFrame
 
 A person, with or without an AI helper, can do each task in 30 to 90 minutes.
 Start with these now. To take a task, follow [SETUP.md](SETUP.md), Part 2.
+Each task is also an issue on the Kanban board, after the repo owner does the steps in [AI_AGENTS.md](AI_AGENTS.md).
 
 | ID | Task | Done when | Needs |
 |---|---|---|---|
@@ -109,13 +110,21 @@ Start with these now. To take a task, follow [SETUP.md](SETUP.md), Part 2.
 
 ## Part B: Long jobs
 
-These jobs are large or have open questions. Give them to the stronger AI model.
-Each job has two phases:
+These jobs are large or have open questions. Give them to the AI agents. Use the strongest model that you have.
+Each job goes through four stages. [AI_AGENTS.md](AI_AGENTS.md) explains them.
 
-1. **Research and plan.** The AI writes its findings and a plan in `docs/research/`. A person reads it and says "go".
-2. **Build.** The AI writes the code on a branch and opens a pull request.
+1. **Research.** An agent writes its findings and a build plan in `docs/research/`.
+2. **Verify.** A second agent checks the research against its sources.
+3. **Build.** A third agent writes the code on a branch.
+4. **Review.** A fourth agent runs the code and looks for errors. Then a pull request opens, and a person merges it.
 
-Start the research phase of **L2** and **L1** now. They do not need the quick tasks.
+To start a job, type this in Claude Code (change the job ID):
+
+```
+/job L2
+```
+
+Start **L2** and **L1** now. Their research stage does not need the quick tasks.
 
 ### L1. Real grid data and carbon intensity
 
@@ -143,7 +152,7 @@ This is the part of the project with the most risk. Start it first.
   - **Is the temperature effect in the Backblaze data strong enough to use?** Backblaze wrote in 2014 that they found almost no link in their normal temperature range. Test this on the data before you build anything.
   - If the effect is weak, select a backup plan: (a) a model that uses age and operating hours, where each job uses a part of the remaining life, or (b) a formula from published research (for example the Arrhenius model), marked clearly as an assumption.
   - What is a sensible value for the embodied CO2 and the price of one server? Give sources.
-- **Decision point:** at hour 6, a person reads the research and selects the main plan or a backup plan.
+- **Decision point:** the research must end with a question for a person: the main plan or a backup plan? The pipeline stops there and waits for the answer. Answer it at hour 6 at the latest.
 - **Done when:** `wear()` returns different, sensible values for a hot old site and a cool new site, and the research note says which parts are real data and which are assumptions.
 - **Needs:** Q10 for the build phase. Nothing for the research phase.
 
@@ -177,9 +186,9 @@ This is the part of the project with the most risk. Start it first.
 - **Done when:** a person who does not know the project can use the app and understand the result in two minutes.
 - **Needs:** Q8, L4.
 
-### How to give a long job to the AI
+### If you do not use Claude Code
 
-Copy this text. Change the job ID.
+Copy this text into your AI tool. Change the job ID.
 
 ```
 Read docs/PLAN.md. You work on job L2 only.
@@ -198,9 +207,9 @@ Use the shared formats in docs/PLAN.md. Open a pull request when it works.
 
 | Hour | Goal |
 |---|---|
-| 0 to 1 | Agree on the decisions. All three people do the setup. Q1 is merged. The research for L1 and L2 starts. |
+| 0 to 1 | Agree on the decisions. All three people do the setup. Q1 is merged. The owner makes the issues and the board. `/job L2` and `/job L1` start. |
 | 1 to 6 | Quick tasks. The app runs on mock data. |
-| 6 | **Decision point:** read the L2 research and select the wear plan. |
+| 6 | **Decision point:** answer the L2 research question and select the wear plan. |
 | 8 | **First join:** real grid data goes through the ranker and the app. |
 | 8 to 16 | L3, L4 and L5 are built. |
 | 10 | **Check:** do the four strategies give different results? |
