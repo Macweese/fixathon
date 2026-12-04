@@ -9,6 +9,7 @@ to a Titan cabinet level, the power of one GPU, and the price of one GPU.
 Fit the model again with:  python -m src.wear
 """
 
+import functools
 import json
 
 import numpy as np
@@ -76,8 +77,12 @@ def failure_rate(age_years, heat_level, model: dict | None = None) -> np.ndarray
     return HAZARD_SCALE * np.exp(model["intercept"] + _features(age, level) @ np.asarray(model["coef"]))
 
 
+@functools.cache
 def load_model() -> dict:
-    """Read the fitted numbers from config/wear_model.json (in Git, so no download is needed)."""
+    """Read the fitted numbers from config/wear_model.json (in Git, so no download is needed).
+
+    The result is kept in memory, so the file is read only one time.
+    """
     return json.loads(MODEL_PATH.read_text())
 
 
