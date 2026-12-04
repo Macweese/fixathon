@@ -16,8 +16,8 @@ import pandas as pd
 from src.contracts import RANK_COLUMNS, Job, Weights, check_columns, load_forecast, load_sites
 from src.pue import pue
 
-# PLACEHOLDER wear numbers for version 0. They are the same for all sites, so wear does not
-# change the ranking yet. The real wear model (job L2) replaces `wear_v0`.
+# PLACEHOLDER wear numbers. They are the same for all sites, so wear does not change the ranking.
+# `rank()` uses the real wear model in src/wear.py. `wear_v0` is kept for tests and comparisons.
 WEAR_EUR_PER_KWH_V0 = 0.01
 WEAR_KG_PER_KWH_V0 = 0.02
 
@@ -102,8 +102,13 @@ def score(table: pd.DataFrame, weights: Weights) -> pd.DataFrame:
 
 
 def rank(job: Job, weights: Weights, frame: pd.DataFrame | None = None, sites: pd.DataFrame | None = None,
-         wear_fn=wear_v0) -> pd.DataFrame:
-    """Rank all sites and start hours for a job. The first row is the recommendation."""
+         wear_fn=None) -> pd.DataFrame:
+    """Rank all sites and start hours for a job. The first row is the recommendation.
+
+    `wear_fn` is the wear model. The default is the model that was learned from the Titan GPU data.
+    """
+    if wear_fn is None:
+        from src.wear import wear_per_hour as wear_fn
     frame = load_forecast() if frame is None else frame
     sites = load_sites() if sites is None else sites
     return score(candidates(frame, sites, job, wear_fn), weights)

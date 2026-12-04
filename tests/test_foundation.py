@@ -6,7 +6,7 @@ from src.baseline import mae, persistence_forecast
 from src.contracts import FORECAST_COLUMNS, GRID_COLUMNS, RANK_COLUMNS, ZONES, Job, Weights, load_sites
 from src.mock import make_mock_forecast, make_mock_grid
 from src.pue import pue
-from src.rank import _window_sums, candidates, rank
+from src.rank import _window_sums, candidates, rank, wear_v0
 
 
 def _tiny_frame():
@@ -64,8 +64,8 @@ def test_candidates_cost_and_co2_by_hand():
 def test_rank_follows_the_weights():
     frame, ts = _tiny_frame()
     job = Job(power_kw=10, duration_h=2, earliest_start=ts[0], deadline=ts[-1] + pd.Timedelta(hours=1))
-    cheapest = rank(job, Weights(price=1, carbon=0, wear=0), frame, _tiny_sites())
-    greenest = rank(job, Weights(price=0, carbon=1, wear=0), frame, _tiny_sites())
+    cheapest = rank(job, Weights(price=1, carbon=0, wear=0), frame, _tiny_sites(), wear_v0)
+    greenest = rank(job, Weights(price=0, carbon=1, wear=0), frame, _tiny_sites(), wear_v0)
     assert list(cheapest.columns) == RANK_COLUMNS
     assert cheapest.iloc[0]["zone"] == "B"
     assert greenest.iloc[0]["zone"] == "A"
