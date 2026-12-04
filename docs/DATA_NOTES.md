@@ -50,6 +50,16 @@ Result for 2026-09-05 to 2026-12-03 (2,160 hours for each zone):
 | `DE-LU` | 191 | 349 | 10.2 | price: 24 (21 November) |
 | `PL` | 192 | 559 | 8.6 | none |
 
+One year of data (for the forecast model):
+
+```bash
+python -m src.build_grid --days 365
+```
+
+Result for 2025-12-04 to 2026-12-03 (8,760 hours for each zone): mean price 78 (`SE-SE3`), 113 (`NO-NO1`), 100 (`FR`), 124 (`DE-LU`), 133 (`PL`) EUR/MWh. Mean carbon 63, 29, 40, 321, 550 g CO2e/kWh. Missing hours: price 24 for `FR` and `DE-LU`, carbon 28 for `FR` and 15 for `SE-SE3`.
+
+Temperature limit: Open-Meteo has a request limit for each day. On the build day it refused the one-year request for four of the five sites. For these sites, the temperature is there only from 2026-09-05. The script prints a warning and leaves the older hours empty. Run the command again on a later day to fill them. The forecast and the replay do not need the older temperatures.
+
 Missing hours stay empty. We do not fill them with a guess. The ranker skips a time window that has an empty hour.
 
 ## How we calculate carbon intensity
