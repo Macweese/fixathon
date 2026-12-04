@@ -1,0 +1,9 @@
+# One row for each data center site.
+# REAL: zone (Rebase Grid API id), city, lat, lon.
+# ASSUMPTION (a scenario that we invented): base_pue, fleet_age_years, capacity_kw.
+zone,city,lat,lon,base_pue,fleet_age_years,capacity_kw
+SE-SE3,Stockholm,59.33,18.07,1.15,2.0,400
+NO-NO1,Oslo,59.91,10.75,1.15,1.0,300
+FR,Paris,48.86,2.35,1.30,4.0,600
+DE-LU,Frankfurt,50.11,8.68,1.30,3.0,800
+PL,Warsaw,52.23,21.01,1.40,5.0,500
