@@ -1,0 +1,21 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Secrets (API keys). Never commit these.
+.env
+
+# Data files. They are too big for GitHub. Each person downloads them.
+data/
+*.parquet
+*.zip
+
+# Editor and system files
+.vscode/
+.idea/
+.DS_Store
+
+# Personal Claude Code settings
+.claude/settings.local.json

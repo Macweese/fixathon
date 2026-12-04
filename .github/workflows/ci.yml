@@ -1,0 +1,45 @@
+name: CI
+
+# Runs the checks and the tests for each pull request and for each push to main.
+# The workflow "Claude CI failure" watches this workflow by its name. Do not rename it.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install packages
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          pip install pytest ruff
+
+      - name: Look for syntax errors and undefined names
+        run: ruff check --select E9,F63,F7,F82 .
+
+      - name: Run the tests
+        run: |
+          set +e
+          pytest -q
+          code=$?
+          # Exit code 5 means "no tests found". That is OK while the project is new.
+          if [ "$code" -eq 5 ]; then echo "No tests yet."; exit 0; fi
+          exit "$code"
