@@ -66,7 +66,7 @@ The emission factors are in `config/emission_factors.csv`. Most are the median l
 
 1. **Imports are ignored.** The value is for the electricity that is made in the zone, not for the electricity that is used there.
 2. **Lignite uses the IPCC value for coal (820).** Real lignite is higher. Lignite is 17 % of the German mix and 20 % of the Polish mix in this period, so their real values are higher than ours.
-3. **"Other" is an assumption (700).** The API has a fuel type named `other` with no details. It is 9 % of the mix in `SE-SE3`, and it makes most of the Swedish value: with the biomass value (230) in place of 700, the mean for `SE-SE3` would be about 33 and not 78. If the team learns what "other" is in Sweden, change the row in the CSV file.
+3. **"Other" is an assumption (700).** The API has a fuel type named `other` with no details. It is 9 % of the mix in `SE-SE3`, and it makes most of the Swedish value: with the biomass value (230) in place of 700, the mean for `SE-SE3` would be about 34 and not 78. If the team learns what "other" is in Sweden, change the row in the CSV file.
 4. **Storage is not counted** (pumped hydro and batteries). It gives back electricity that was made earlier.
 5. **An hour with too little reported generation is left empty** (less than 30 % of the normal total). This means that fuel data is missing for that hour.
 
