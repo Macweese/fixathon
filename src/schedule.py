@@ -363,3 +363,126 @@ def summary(placements: pd.DataFrame) -> pd.DataFrame:
     )
     table["not_placed"] = placements[placements["site"] == ""].groupby("strategy").size().reindex(table.index).fillna(0).astype(int)
     return table
+
+
+def busy_share(placements: pd.DataFrame, n_cards: int, first_ts: pd.Timestamp, last_ts: pd.Timestamp) -> pd.Series:
+    """Return, for each strategy, the share of all card-hours between two times in which a card runs a job."""
+    start, end = placements["start_ts"].clip(lower=first_ts), placements["end_ts"].clip(upper=last_ts)
+    hours = (end - start).clip(lower=pd.Timedelta(0)) / pd.Timedelta(hours=1) * placements["cards"].map(len)
+    return hours.groupby(placements["strategy"], sort=False).sum() / (n_cards * (last_ts - first_ts) / pd.Timedelta(hours=1))
+
+
+def work_by_card_type(placements: pd.DataFrame, jobs: pd.DataFrame) -> pd.DataFrame:
+    """Return the work (H100-equivalent GPU-hours) that each card type did, one column for each strategy."""
+    work = placements["job"].map(jobs.set_index("job").eval("k_gpus * work_h100_h"))
+    return work.groupby([placements["card_type"], placements["strategy"]], sort=False).sum().unstack(fill_value=0.0).drop(index="", errors="ignore")
+
+
+# --- Run everything and write the files that the app reads --------------------------------------
+CARBON_PRICE_STEPS = [1, 2, 4]  # DESIGN.md: show the results for the ETS price and up to 4 x ETS
+
+
+def run_all(jobs: pd.DataFrame, fleet: pd.DataFrame, sites: pd.DataFrame, specs: pd.DataFrame, slots: pd.DataFrame,
+            params: Params = DEFAULT_PARAMS, verbose: bool = True) -> tuple[pd.DataFrame, dict]:
+    """Run the four strategies, the capacity impact and the carbon price steps. Return (placements, results)."""
+    import dataclasses
+
+    from src.capacity import capacity_impact
+    from src.contracts import DEMO_END, DEMO_START
+
+    def say(text: str) -> None:
+        if verbose:
+            print(text, flush=True)
+
+    world = prepare(fleet, sites, specs, slots, params)
+    parts = []
+    for strategy in STRATEGIES:
+        say(f"Scheduling {len(jobs):,} jobs with the strategy {strategy} ...")
+        parts.append(schedule(jobs, fleet, sites, specs, slots, params, strategy, world=world))
+    placements = pd.concat(parts, ignore_index=True)
+
+    say("The same with perfect hindsight (the upper bound) ...")
+    hindsight = summary(schedule(jobs, fleet, sites, specs, slots, params, "ours", hindsight=True, world=world))
+    say("Capacity impact ...")
+    capacity = capacity_impact(jobs, fleet, sites, specs, slots, params, world=world)
+
+    steps = []
+    for factor in CARBON_PRICE_STEPS:
+        step_params = dataclasses.replace(params, carbon_price_eur_t=params.carbon_price_eur_t * factor)
+        if factor == 1:
+            table = summary(placements)
+        else:
+            say(f"Carbon price x {factor} ...")
+            step_world = prepare(fleet, sites, specs, slots, step_params)
+            table = summary(pd.concat([schedule(jobs, fleet, sites, specs, slots, step_params, s, world=step_world)
+                                       for s in STRATEGIES], ignore_index=True))
+        steps.append({"factor": factor, "carbon_price_eur_t": step_params.carbon_price_eur_t, "summary": table.to_dict("index")})
+
+    results = {
+        "jobs": len(jobs),
+        "cards": len(fleet),
+        "jobs_are_mock": bool(jobs["is_mock"].any()),
+        "slots_are_mock": bool(slots["is_mock"].any()),
+        "params": dataclasses.asdict(params),
+        "weibull_eta_flh": weibull(params)[0],
+        "weibull_beta": weibull(params)[1],
+        "summary": summary(placements).to_dict("index"),
+        "ours_with_hindsight": hindsight.loc["ours"].to_dict(),
+        "capacity": capacity,
+        "busy_share": busy_share(placements, len(fleet), DEMO_START, DEMO_END).to_dict(),
+        "work_h100_gpu_hours_by_card_type": work_by_card_type(placements, jobs).to_dict("index"),
+        "carbon_price_steps": steps,
+    }
+    return placements, results
+
+
+def main() -> None:
+    import argparse
+    import dataclasses
+    import json
+    import shutil
+
+    from src.carbon_price import carbon_price
+    from src.contracts import (
+        JOBS_PATH,
+        PLACEMENTS_PATH,
+        RESULTS_PATH,
+        SAVED_DIR,
+        SLOTS_PATH,
+        load_fleet,
+        load_gpu_specs,
+        load_router_sites,
+        load_slots,
+    )
+    from src.jobs import read_trace_week, to_jobs
+
+    parser = argparse.ArgumentParser(description="Schedule the jobs of the demo week and write the files that the app reads.")
+    parser.add_argument("--save", action="store_true", help="also copy the files to saved_data/ (in Git), so the app starts without downloads")
+    args = parser.parse_args()
+
+    fleet, sites, specs = load_fleet(), load_router_sites(), load_gpu_specs()
+    slots = load_slots(SLOTS_PATH if SLOTS_PATH.exists() else SAVED_DIR / SLOTS_PATH.name)
+    jobs = to_jobs(read_trace_week(), specs, fleet)
+    price = carbon_price()
+    params = dataclasses.replace(DEFAULT_PARAMS, carbon_price_eur_t=price["eur_t"])
+    print(f"Carbon price: {price['eur_t']} EUR/t ({price['date']}{', FALLBACK' if price['is_fallback'] else ''})")
+
+    placements, results = run_all(jobs, fleet, sites, specs, slots, params)
+    results["carbon_price"] = price
+    results["made_at"] = pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds")
+
+    PLACEMENTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    jobs.to_parquet(JOBS_PATH, index=False)
+    placements.assign(cards=placements["cards"].map(list)).to_parquet(PLACEMENTS_PATH, index=False)
+    RESULTS_PATH.write_text(json.dumps(results, indent=1, default=float))
+    if args.save:
+        for path in (SLOTS_PATH, JOBS_PATH, PLACEMENTS_PATH, RESULTS_PATH):
+            if path.parent != SAVED_DIR and path.exists():
+                shutil.copy(path, SAVED_DIR / path.name)
+    print(summary(placements).round(2).to_string())
+    print("Share of card-hours that are busy in the demo week:", {k: round(v, 3) for k, v in results["busy_share"].items()})
+    print("Capacity impact:", results["capacity"])
+
+
+if __name__ == "__main__":
+    main()

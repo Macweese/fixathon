@@ -62,6 +62,7 @@ DEMO_END = pd.Timestamp("2026-11-30 00:00", tz="UTC")    # not included
 SLOTS_PATH = DATA_DIR / "slots.parquet"            # written by: python -m src.build_grid
 JOBS_PATH = DATA_DIR / "jobs.parquet"              # written by: python -m src.jobs
 PLACEMENTS_PATH = DATA_DIR / "placements.parquet"  # written by: python -m src.schedule
+RESULTS_PATH = DATA_DIR / "results.json"           # written by: python -m src.schedule
 CARBON_PRICE_PATH = DATA_DIR / "carbon_price.json"  # written by: python -m src.carbon_price
 ROUTER_SITES_PATH = CONFIG_DIR / "router_sites.csv"
 FLEET_PATH = CONFIG_DIR / "fleet.csv"
@@ -172,8 +173,8 @@ class Params:
     weibull_beta: float | None = None     # beta (shape). None = the value fitted in src/wear_cost.py
     weibull_eta_flh: float | None = None  # eta (scale, full-load hours). None = the value in src/wear_cost.py
     restart_eur: float = 5.0            # C_restart: work lost since the last checkpoint when a card fails
-    cycle_eur: float = 0.01             # C_cycle: cost of one start of a job on a card
-    move_eur: float = 0.5               # C_move: send the data of a job to a site that is not its home
+    cycle_eur: float = 0.002            # C_cycle: cost of one start of a job on a card
+    move_eur: float = 0.02              # C_move: send the data of a job to a site that is not its home
     move_delay_h: float = 0.5           # transfer time before a moved job can start
     runtime_buffer: float = 1.5         # the deadline is checked against 1.5 x the expected runtime
 
@@ -239,6 +240,17 @@ def _load(path: Path, columns: list[str], name: str) -> pd.DataFrame:
     return df
 
 
+def router_folder() -> Path | None:
+    """Return the folder with the router files: your own build in data/, else the saved copy in saved_data/.
+
+    Return None if no folder has the slot table and the results.
+    """
+    for folder in (DATA_DIR, SAVED_DIR):
+        if all((folder / path.name).exists() for path in (SLOTS_PATH, PLACEMENTS_PATH, RESULTS_PATH, JOBS_PATH)):
+            return folder
+    return None
+
+
 def load_slots(path: Path = SLOTS_PATH) -> pd.DataFrame:
     """Read the 15-minute slot table."""
     return _load(path, SLOT_COLUMNS, "slot table")
@@ -262,6 +274,11 @@ def load_gpu_specs(path: Path = GPU_SPECS_PATH) -> pd.DataFrame:
 def load_jobs(path: Path = JOBS_PATH) -> pd.DataFrame:
     """Read the job table."""
     return _load(path, JOB_COLUMNS, "job table")
+
+
+def load_placements(path: Path = PLACEMENTS_PATH) -> pd.DataFrame:
+    """Read the placement table: one row for each job and strategy."""
+    return _load(path, PLACEMENT_COLUMNS, "placement table")
 
 
 # --- Function signatures. Build each one in the named file, with exactly these names. -----------

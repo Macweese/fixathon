@@ -4,8 +4,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from src.capacity import capacity_impact
 from src.contracts import DEFAULT_PARAMS, PLACEMENT_COLUMNS, SLOT_H, STRATEGIES, Params, deadline_for
 from src.cost import cost, job_power_kw, site_slot_rates
+from src.crosszone import cross_zone_replay, winner
 from src.schedule import known_price_end, planning_rates, prepare, schedule, summary
 
 T0 = pd.Timestamp("2026-11-23 00:00", tz="UTC")
@@ -285,3 +287,44 @@ def test_summary_adds_up(placements):
     assert list(table.index) == STRATEGIES and (table["jobs"] + table["not_placed"] == len(JOBS)).all()
     parts = table[["elec_eur", "carbon_eur", "wear_eur", "move_eur"]].sum(axis=1)
     assert np.allclose(parts, table["total_eur"])
+
+
+# --- Capacity impact ----------------------------------------------------------------------------
+def test_capacity_impact_counts_the_peak_of_bought_cards():
+    # Three jobs arrive at the same time at "rig" (one RTX 3090). Each needs one card and must start at once.
+    jobs = pd.concat([one_job(job=f"j{i}", home_site="rig", job_class="online_inference", work_h100_h=0.3,
+                              deadline_ts=T0 + pd.Timedelta(hours=9, minutes=30)) for i in range(3)], ignore_index=True)
+    result = capacity_impact(jobs, FLEET, SITES, SPECS, SLOTS)
+    # Alone: one job runs on the rig (0.3 / 0.3 = 1 h, deadline 1.5 h later). The other two need a new card each.
+    assert result["gpus_alone"] == 2 and result["gpus_alone_by_site"] == {"north": 0, "south": 0, "rig": 2}
+    # Pooled: the idle H100 cards at "south" take them (30 minutes to move, then 0.3 h of work).
+    assert result["gpus_pooled"] == 0 and result["gpus_not_bought"] == 2
+    assert result["embodied_kg_avoided"] == 2 * 164
+
+
+def test_capacity_impact_reuses_a_bought_card_for_a_later_job():
+    later = one_job(job="late", home_site="rig", job_class="online_inference", work_h100_h=0.3,
+                    submit_ts=T0 + pd.Timedelta(hours=30), deadline_ts=T0 + pd.Timedelta(hours=31, minutes=30), stay_local=True)
+    jobs = pd.concat([one_job(job=f"j{i}", home_site="rig", job_class="online_inference", work_h100_h=0.3, stay_local=True,
+                              deadline_ts=T0 + pd.Timedelta(hours=9, minutes=30)) for i in range(2)] + [later, later.assign(job="late2")],
+                     ignore_index=True)
+    result = capacity_impact(jobs, FLEET, SITES, SPECS, SLOTS)
+    assert result["gpus_alone"] == 1   # two times, one job too many: the same new card serves both
+    assert result["gpus_pooled"] == 1  # the data cannot leave the rig, so pooling does not help
+    assert result["gpus_not_bought"] == 0
+
+
+# --- Cross-zone replay --------------------------------------------------------------------------
+def test_cross_zone_replay_the_old_card_wins_only_when_the_other_zone_is_dear():
+    slots = SLOTS.copy()  # make the night in the dear zone very cheap, so that the result is clear
+    slots.loc[(slots["zone"] == "DEAR") & (slots["ts"].dt.hour < 6), "spot_eur_mwh"] = -10.0
+    replay = cross_zone_replay(("north", "V100"), ("south", "H100"), T0, T0 + pd.Timedelta(hours=47, minutes=45),
+                               FLEET, SITES, SPECS, slots, work_h100_h=0.2)
+    assert len(replay) == 2 * 192 and np.allclose(replay[["elec_eur", "carbon_eur", "wear_eur"]].sum(axis=1), replay["total_eur"])
+    old, new = (replay[replay["option"] == o].set_index("ts") for o in ("old card", "new card"))
+    assert (old["hours"] == 1.0).all() and np.allclose(new["hours"], 0.2)
+    assert (old["energy_kwh"] > new["energy_kwh"]).all()  # the old card always needs more energy for the same work
+    wins = winner(replay)
+    night, day = wins[wins.index.hour < 5], wins[(wins.index.hour >= 7) & (wins.index.hour < 23)]
+    assert (night == "new card").all()  # the dear zone is cheap at night: the new card wins
+    assert (day == "old card").all()    # in the day the price gap opens: the old card wins
