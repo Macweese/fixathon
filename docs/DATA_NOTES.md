@@ -52,7 +52,7 @@ Make them with `python -m src.jobs`. The first run downloads about 500 MB.
 - Real: the number of GPUs, the runtime, the arrival time, the user, the GPU type. Derived with our rule: the GPU memory (the trace has a sensor value for each instance, not for each card). A share of a GPU is rounded up to a whole GPU. This adds 4 % GPU hours.
 - Assumed: the class of a job (40 % training, 20 % fine-tuning, 30 % batch inference, 10 % online inference, drawn with a fixed seed), the number format, the deadline, the home site, and which users must stay at home (10 %).
 - The work of a job is its real runtime x the speed of its real card for its assumed class. The week is 6,384 H100 GPU-hours. If every job were training it would be 4,301, and if every job were inference 9,597.
-- 7,472 of the 9,046 jobs ran on T4 or P100 cards. The fleet has no such cards. Every fleet card is faster, so these jobs are short on the fleet.
+- 7,472 of the 9,046 jobs ran on T4 or P100 cards. The fleet has no such cards. Every fleet card is faster for training. So these jobs are short on the fleet.
 - No job needs the number format `bf16`, so that rule never decides a placement.
 
 ### The GPU cards and the fleet
@@ -62,7 +62,23 @@ Make the tables with `python -m src.fleet`.
 - `config/gpu_specs.csv`: power limit (TDP), memory, speed. Source: the Epoch AI hardware table (https://epoch.ai/data/ml_hardware.csv). Training speed = FLOP/s of the card / FLOP/s of the H100. Inference speed follows the memory bandwidth.
 - Assumed for every card type: a busy card draws its TDP, and an idle card draws 10 % of it.
 - CO2 of making a card: real only for the H100 (NVIDIA: 1,312 kg CO2e for a board with 8 GPUs, so 164 kg for each GPU). The values for the other cards are estimates. DESIGN.md links a paper for them (arXiv 2605.14624). The table is only in version 1 of that paper. The link opens a later version.
-- `config/fleet.csv` and `config/router_sites.csv` are invented: 136 cards at 8 sites. The value of a card is a rule (a new price that halves with age), not a market price.
+- `config/fleet.csv` and `config/router_sites.csv` are invented: 256 cards at 8 sites. Every site is a data center of the same kind with the same 32 cards. The value of a card is a rule (a new price that halves with age), not a market price.
+- The share of each group of cards is real. It comes from the machine table of the job trace (`pai_machine_spec.csv`, 30 kB, the SHA-256 value is checked against the README of the trace). The cluster has 1,897 machines. 83 of them have no GPU. The others have 6,742 GPUs:
+
+| Card type in the trace | Machines | GPUs in one machine | GPUs | Share | Our group | Card of today (assumed) | Share at our site |
+|---|---|---|---|---|---|---|---|
+| V100M32 | 135 | 8 | 1,080 | 16.0 % | newest generation | H100 | 25.0 % (8 of 32) |
+| V100 | 104 | 8 | 832 | 12.3 % | newest generation | H100 | |
+| P100 | 798 | 2 | 1,596 | 23.7 % | one generation older | A100 | 25.0 % (8 of 32) |
+| MISC (older types) | 280 | 8 | 2,240 | 33.2 % | older cards | V100 | 37.5 % (12 of 32) |
+| T4 | 497 | 2 | 994 | 14.7 % | small cards | RTX 4090, RTX 3090 | 12.5 % (4 of 32) |
+
+- The groups are our reading of the trace. The trace does not say what MISC is: its README says only that these are older card types. That a fleet of today has the same shares is an assumption. We found no public count of the cards in the GPU fleets of today.
+- We tried to find other sources for the mix. A marketplace for idle GPUs (Vast.ai) has a count for each card model, but only with an account. We did not use it.
+- The trace cluster is also our number for a real fleet size: 6,742 GPUs = 26.3 times our fleet. The app scales the saving with this number, and says that it is an estimate.
+- How busy was the real cluster? We computed this one time from the task table of the trace, with a short script that is not in the repository. For each GPU task that starts in the week of our jobs: the GPUs that the task asked for x its hours. The sum is 540,496 GPU hours. The cluster can give 6,742 x 168 = 1,132,656 GPU hours in a week. So the real cluster was about 48 % busy, counted by what the jobs asked for. This number is too low: 35,168 of the 111,096 tasks of the week have no end time, and we do not count them.
+- Our 9,046 jobs asked for 52,794 of these GPU hours. That is 10 % of the week. The other 90 % are jobs that we drop (see "The jobs" above): for example jobs on the GPU type `MISC`, and jobs that did not end normally.
+- So the scaled saving is not the saving of the real cluster. It is the saving of a fleet with as many cards as the real cluster, that is as busy as our small fleet. 26.3 copies of our jobs are about 1.39 million GPU hours on the old cards of the trace. That is 2.6 times the GPU hours that we counted for the real cluster in that week. The cards of today are faster, so the large fleet can do this work.
 - With the Epoch speeds, an A100 must be in a zone that is about 49 % cheaper than the zone of an H100 to win on electricity for training. For a V100 or an RTX 3090 it is about 75 %. DESIGN.md says 35 %, 64 % and 66 %: those numbers used placeholder speeds.
 
 ### The carbon price

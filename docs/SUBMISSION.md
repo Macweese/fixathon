@@ -32,9 +32,9 @@ The organisers ask for this order. They say that it helps the jury to compare th
 | 2. The problem | The need or gap. Why it matters. Why there is no strong solution today. Why the problem is difficult. | A job runs on its owner's cards, at once. Other cards are idle where power is cheaper and cleaner. Making a GPU causes CO2 before its first job. It is difficult because price, carbon, cooling and wear change with the place and the hour, and the newest card is not always the best choice. |
 | 3. The solution | What we built. Where the AI does the work: be specific. The data and the sources. | The router: one cost in EUR for each choice, hard rules, and a scheduler that plans only with what is known. Where the statistics are: the failure curve, fitted to real GPU failures. The data sources. |
 | 4. Demo | The video with the voice, in the slide. Below it, a link to the prototype. | The video. The link to the repository, and the link to the live app if we have one. |
-| 5. Impact and next steps | Who gets a benefit? Where can it go? Why can it succeed? Is it possible to build? | The result of the week, with its price: jobs wait. Who uses it: an operator of a GPU fleet. What a real operator must add: its own fleet, its own deadlines, its own sensor data and the real cost of a move. |
+| 5. Impact and next steps | Who gets a benefit? Where can it go? Why can it succeed? Is it possible to build? | The result of the week, with its price: jobs wait. The same result at the size of a real cluster (an estimate: our result times 26.3). Who uses it: an operator of a GPU fleet. What a real operator must add: its own fleet, its own deadlines, its own sensor data and the real cost of a move. |
 | 6. Team | Who we are. The background and the skills of each person. | Three first-year computer science students. One line for each person. **The team must fill this in.** |
-| 7. Appendix | (not asked for) | How we tested: the four strategies, the two levers, the cost of a move, the random draws. |
+| 7. Appendix | (not asked for) | How we tested: the four strategies, the two levers, the cost of a move, the random draws, the eight equal sites. |
 | 8. Appendix | (not asked for) | What is real data and what is an assumption. |
 
 Tip from the organisers: "Treat your submission as if it were your actual pitch deck."
@@ -94,7 +94,7 @@ The file was not tested in Google Slides. After step 3, look at every slide: is 
 5. Stop before 60 seconds. A video that is longer than 60 seconds breaks the rule.
 6. Play the video. Can you hear every word? If not, record again.
 
-**A draft of the video is in the repository:** [video/demo_draft_computer_voice.mp4](video/demo_draft_computer_voice.mp4). It is 54 seconds long. Its size is 1280 x 720. A program did the clicks of [PITCH.md](PITCH.md) in the real app, with the saved data. A computer voice says the text. The voice is "kristin" of the free program Piper. Its model card says that the recordings are in the public domain.
+**A draft of the video is in the repository:** [video/demo_draft_computer_voice.mp4](video/demo_draft_computer_voice.mp4). It is 57 seconds long. Its size is 1280 x 720. The computer voice speaks 6 % faster than its normal speed, so that the draft has some room below 60 seconds. A program did the clicks of [PITCH.md](PITCH.md) in the real app, with the saved data. A computer voice says the text. The voice is "kristin" of the free program Piper. Its model card says that the recordings are in the public domain.
 
 - Look at the draft before you record. It shows the clicks and the speed.
 - Your own voice is better than a computer voice. Record your own video if you can.
@@ -128,13 +128,16 @@ If this does not work: do not lose time. The link to the repository is enough.
 Ask the people from ABB about the fleet and the wear. Ask the people from Rebase Energy about the grid data.
 
 1. "Which number on our result slide do you not believe?"
-2. "Our router lets a job that can wait start about 20 hours later, inside a deadline of 24 hours. Is that realistic for training and batch jobs?"
-3. "What does it cost to move a job to another data center: the data transfer, the set-up, the risk? We use 2 cents and 30 minutes. With 50 cents, our cost saving is gone."
+2. "Our router lets a job that can wait start about 18 hours later, inside a deadline of 24 hours. Is that realistic for training and batch jobs?"
+3. "What does it cost to move a job to another data center: the data transfer, the set-up, the risk? We use 2 cents and 30 minutes. With 50 cents, our cost saving falls from 26 % to 9 %."
 4. For ABB: "We see a GPU fleet as an industrial process, and the wear cost as condition monitoring. Our failure curve comes from one batch of GPU boards with a defect (the Titan supercomputer). What data would a real operator put in here?"
 5. "Who is the real user: one operator with several sites, or a market between owners?"
 6. "We use the day-ahead price as the cost of electricity. Does a data center pay this price, or a fixed price?"
 7. For Rebase Energy: "We calculate the carbon intensity from the generation in each zone. We do not count imports. Is that good enough for a first version?"
-8. For Rebase Energy: "In the week of 23 November 2026 your API gives a mean day-ahead price of about 245 EUR/MWh for DE-LU and above 300 EUR/MWh for SE1 on 26 November. Are these values right?"
+8. "Each of our sites has the mix of cards of a real cluster from 2020, with cards of today in their place: 25 % newest cards, 25 % one generation older, 37.5 % older cards, 12.5 % small cards. What mix does a real fleet have today?"
+9. "We multiply our result by 26.3 to get to the size of a real cluster with 6,742 GPUs. Is that a fair estimate, or does a large fleet behave in a different way?"
+10. "In our test, the jobs with a home in the two cheapest zones cost more with the router, because jobs of other owners take the cheap hours there. What rule would a real pool use to share the saving?"
+11. For Rebase Energy: "In the week of 23 November 2026 your API gives a mean day-ahead price of about 245 EUR/MWh for DE-LU and above 300 EUR/MWh for SE1 on 26 November. Are these values right?"
 
 Write the answers down. An answer can change one sentence on a slide. It must not start new code after 13:00.
 

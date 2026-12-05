@@ -60,9 +60,18 @@ def fmt_co2(kg: float) -> str:
     return fmt_number(kg, "kg CO2e")
 
 
+def fmt_co2_large(kg: float) -> str:
+    """Write a mass of CO2e in tonnes if it is 1,000 kg or more, else as `fmt_co2` does."""
+    if abs(kg) >= 1000:
+        return fmt_number(kg / 1000, "t CO2e")
+    return fmt_co2(kg)
+
+
 def signed(text_function, value: float) -> str:
-    """Write a difference with its sign: +0.002 EUR, -12 g CO2e."""
-    return ("+" if value >= 0 else "-") + text_function(abs(value))
+    """Write a difference with its sign: +0.002 EUR, -12 g CO2e. A difference that is written as zero gets a plus."""
+    text = text_function(abs(value))
+    written_as_zero = not any(digit in text for digit in "123456789")
+    return ("+" if value >= 0 or written_as_zero else "-") + text
 
 
 # --- Savings screen --------------------------------------------------------------------------
@@ -122,14 +131,17 @@ def describe_change(what: str, change_pct: float) -> str:
     return f"changes {what} by only {change_pct:+.1f} %"
 
 
-def change_range(what: str, changes_pct: list) -> str:
-    """Say how `what` changes over some runs: 'the cost falls by 17.0 to 21.0 %'."""
+def change_range(what: str, changes_pct: list, with_mean: bool = False) -> str:
+    """Say how `what` changes over some runs: 'the cost falls by 17.0 to 21.0 %'. `with_mean` adds '(mean 19.0 %)'."""
     low, high = min(changes_pct), max(changes_pct)
+    mean = sum(changes_pct) / len(changes_pct)
     if high < 0:  # it falls in every run
-        return f"{what} falls by {-high:.1f} to {-low:.1f} %"
-    if low > 0:   # it rises in every run
-        return f"{what} rises by {low:.1f} to {high:.1f} %"
-    return f"{what} changes by {low:+.1f} to {high:+.1f} %"
+        text, mean_text = f"{what} falls by {-high:.1f} to {-low:.1f} %", f"{-mean:.1f}"
+    elif low > 0:  # it rises in every run
+        text, mean_text = f"{what} rises by {low:.1f} to {high:.1f} %", f"{mean:.1f}"
+    else:
+        text, mean_text = f"{what} changes by {low:+.1f} to {high:+.1f} %", f"{mean:+.1f}"
+    return f"{text} (mean {mean_text} %)" if with_mean else text
 
 
 def _both(steps: list) -> list:
@@ -169,6 +181,117 @@ def late_jobs_sentence(seed_steps: list) -> str | None:
     base = [s["summary"]["operational"]["fallbacks"] for s in steps]
     return (f"Over {len(steps)} draws our router is late for {min(ours):,.0f} to {max(ours):,.0f} jobs "
             f"and the baseline for {min(base):,.0f} to {max(base):,.0f} jobs.")
+
+
+# --- Savings screen: the week scaled to the real cluster -------------------------------------------
+def scaled_savings(saved: dict, scale: dict) -> dict | None:
+    """Multiply the saving of the week by the scale factor. `saved` is savings(), `scale` is results["scale"].
+
+    This is an estimate: nobody simulated a fleet of that size. Returns None if the result file has no scale.
+    """
+    if not scale or not {"real_cluster_gpus", "fleet_cards", "factor"} <= set(scale):
+        return None
+    return {"eur_saved": saved["eur_saved"] * scale["factor"], "co2_kg_avoided": saved["co2_kg_avoided"] * scale["factor"]}
+
+
+def scale_sentence(scale: dict) -> str | None:
+    """Say how large the real cluster is against our fleet. `scale` is results["scale"]."""
+    if not scale or not {"real_cluster_gpus", "fleet_cards", "factor"} <= set(scale):
+        return None
+    return (f"The cluster that our jobs come from has {scale['real_cluster_gpus']:,} GPUs (real). "
+            f"That is about {scale['factor']:.0f} times our fleet of {scale['fleet_cards']:,} cards. "
+            f"About {scale['factor']:.0f} copies of our fleet and its jobs would save this much in the week.")
+
+
+# --- Savings screen: where the large owners sit ----------------------------------------------------
+def home_table(home_steps: list, home_shown: int | None = None, city: dict | None = None) -> pd.DataFrame | None:
+    """One row for each way to place the large owners. `home_steps` is results["home_steps"].
+
+    The columns: choice (1, 2, ...), busiest_site (the city name if `city` knows the site), eur_change_pct and
+    co2_change_pct (our router against the baseline), shown (True for the choice that the page shows).
+    """
+    city = city or {}
+    rows = []
+    for number, step in enumerate(home_steps or []):
+        summary = step.get("summary", {})
+        if not {"ours", "operational"} <= set(summary):
+            continue
+        ours, base = summary["ours"], summary["operational"]
+        site = step.get("busiest_home_site", "")
+        rows.append({
+            "choice": step.get("first_site", number) + 1,
+            "busiest_site": city.get(site, site),
+            "eur_change_pct": pct_change(ours["total_eur"], base["total_eur"]),
+            "co2_change_pct": pct_change(ours["co2_kg"], base["co2_kg"]),
+            "shown": number == home_shown,
+        })
+    return pd.DataFrame(rows) if rows else None
+
+
+def closest_to_mean(table: pd.DataFrame) -> int:
+    """Return the row label of the choice whose cost change and CO2 change are closest to the mean of all choices.
+
+    The distance is the sum of the two gaps in percent points. This is the rule of src/schedule.py.
+    """
+    changes = table[["eur_change_pct", "co2_change_pct"]]
+    return (changes - changes.mean()).abs().sum(axis=1).idxmin()
+
+
+def home_sentence(table: pd.DataFrame | None) -> str | None:
+    """Say how the saving moves with the place of the large owners. `table` is home_table()."""
+    if table is None or table.empty:
+        return None
+    text = (f"Two owners of the trace are very large. The sites are equal, so we tried all {len(table)} ways to place them. "
+            f"{change_range('The cost', table['eur_change_pct'].tolist(), with_mean=True)} "
+            f"and {change_range('the CO2', table['co2_change_pct'].tolist(), with_mean=True)}.")
+    shown = table[table["shown"]]
+    if shown.empty:
+        return text
+    choice = shown["choice"].iloc[0]
+    if shown.index[0] == closest_to_mean(table):
+        return f"{text} This page shows the choice that is closest to the mean (choice {choice}): a typical run, not the best one."
+    return f"{text} This page shows choice {choice}."
+
+
+# --- Last screen: the fleet --------------------------------------------------------------------------
+def cards_at_each_site(fleet: pd.DataFrame) -> str | None:
+    """Return the cards of one site as text ('8 H100, 8 A100, ...') if every site has the same cards, else None."""
+    counts = fleet.groupby(["site", "card_type"]).size().unstack(fill_value=0)
+    if len(counts.drop_duplicates()) != 1:
+        return None
+    one_site = counts.iloc[0]
+    return ", ".join(f"{one_site[card_type]:,} {card_type}" for card_type in fleet["card_type"].unique())
+
+
+def fleet_sentence(fleet: pd.DataFrame) -> str | None:
+    """Say what stands at each site, from the fleet table. None if the sites do not have the same cards."""
+    cards = cards_at_each_site(fleet)
+    if cards is None:
+        return None
+    n_sites = fleet["site"].nunique()
+    return (f"Each of the {n_sites} sites has the same {len(fleet) // n_sites} cards ({cards}). "
+            "The share of each group of cards follows the real cluster of the job trace. "
+            "Which card of today stands for each group is assumed.")
+
+
+def _names_by_group(group_of: dict, groups) -> pd.Series:
+    """Turn {name: group} into one text for each group: 'RTX4090, RTX3090'."""
+    names = pd.Series(list(group_of), index=list(group_of.values()))
+    return names.groupby(level=0, sort=False).agg(", ".join).reindex(groups).fillna("")
+
+
+def mix_table(shares: pd.DataFrame, card_group: dict, trace_group: dict | None = None) -> pd.DataFrame:
+    """The groups of cards with their share in the real cluster and at one of our sites.
+
+    `shares` is src.fleet.mix_shares() (index: group). `card_group` is src.fleet.CARD_GROUP (card type -> group).
+    The column 'cards_of_today' lists the card types that stand for the group. This choice is an assumption.
+    With `trace_group` (src.fleet.TRACE_GROUP) the column 'cards_in_real_cluster' lists the card types of the trace.
+    """
+    table = shares[["real_cluster_pct", "our_site_pct"]].copy()
+    table.insert(0, "cards_of_today", _names_by_group(card_group, table.index))
+    if trace_group:
+        table.insert(0, "cards_in_real_cluster", _names_by_group(trace_group, table.index))
+    return table.rename_axis("group").reset_index()
 
 
 def hindsight_sentence(ours_eur: float, hindsight_eur: float) -> str:

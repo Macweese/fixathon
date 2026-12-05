@@ -7,8 +7,7 @@ import pytest
 from src import contracts as c
 from src import fleet as fl
 
-OLD_CARDS = {"V100", "A100", "RTX3090"}
-NEW_CARDS = {"H100", "RTX4090"}
+CARD_TYPES = {"H100", "A100", "V100", "RTX4090", "RTX3090"}
 
 
 @pytest.fixture(scope="module")
@@ -150,18 +149,14 @@ def test_sites_are_in_the_zones_and_cities_of_the_contract(sites):
     assert sites["is_mock"].all()
 
 
-def test_sites_use_the_defaults_of_the_design(sites):
-    assert set(sites["site_type"]) == set(c.SITE_TYPES)  # every type is used at least once
-    datacenters = sites[sites["site_type"] == "datacenter"]
-    universities = sites[sites["site_type"] == "university"]
-    rigs = sites[sites["site_type"] == "rig"]
-    assert (datacenters["pue_free"] == 1.10).all() and (datacenters["pue_mech"] == 1.40).all()
-    assert (universities["pue_free"] == 1.50).all() and (universities["pue_mech"] == 1.50).all()
-    assert (rigs["pue_free"] == 1.00).all() and (rigs["pue_mech"] == 1.00).all()
-    assert datacenters["stays_on"].all() and universities["stays_on"].all() and not rigs["stays_on"].any()
-    assert pd.concat([datacenters, universities])["adder_eur_mwh"].between(10, 20).all()
-    assert rigs["adder_eur_mwh"].between(50, 100).all()
-    assert c.has_free_cooling(datacenters["pue_free"], datacenters["pue_mech"]).all()
+def test_every_site_is_a_data_center_with_the_defaults_of_the_design(sites):
+    assert (sites["site_type"] == "datacenter").all()  # the sites differ only in their grid and their weather
+    assert (sites["pue_free"] == 1.10).all() and (sites["pue_mech"] == 1.40).all()
+    assert sites["stays_on"].all()
+    assert sites["adder_eur_mwh"].between(10, 20).all()
+    assert c.has_free_cooling(sites["pue_free"], sites["pue_mech"]).all()
+    same = sites[["site_type", "pue_free", "pue_mech", "adder_eur_mwh", "stays_on"]].drop_duplicates()
+    assert len(same) == 1
 
 
 # --- Fleet -------------------------------------------------------------------------------------
@@ -188,14 +183,15 @@ def test_fleet_matches_the_site_table(fleet, sites):
     assert (fleet["site"].map(zone_of_site) == fleet["zone"]).all()
 
 
-def test_server_sizes_and_host_power_follow_the_site_type(fleet, sites):
-    site_type = fleet["site"].map(sites.set_index("site")["site_type"])
-    rigs, servers = fleet[site_type == "rig"], fleet[site_type != "rig"]
-    assert len(rigs) > 0 and len(servers) > 0
-    assert rigs["n_gpus"].isin([1, 2]).all()
-    assert (servers["n_gpus"] == 8).all()
-    assert (rigs["host_idle_kw"] == 0.05).all() and (rigs["host_active_kw"] == 0.15).all()
-    assert (servers["host_idle_kw"] == 0.8).all() and (servers["host_active_kw"] == 1.5).all()
+def test_host_power_follows_the_kind_of_machine(fleet):
+    in_pc = fleet["card_type"].isin(fl.CONSUMER_CARDS)
+    pcs, servers = fleet[in_pc], fleet[~in_pc]
+    assert len(pcs) > 0 and len(servers) > 0
+    assert (pcs["n_gpus"] <= 2).all()
+    assert servers["n_gpus"].isin([4, 8]).all()
+    assert (pcs["host_idle_kw"] == 0.05).all() and (pcs["host_active_kw"] == 0.15).all()
+    assert (servers["host_idle_kw"] == 0.8 * servers["n_gpus"] / 8).all()
+    assert (servers["host_active_kw"] == 1.5 * servers["n_gpus"] / 8).all()
 
 
 def test_fleet_numbers_are_positive(fleet):
@@ -204,12 +200,29 @@ def test_fleet_numbers_are_positive(fleet):
     assert (fleet["host_active_kw"] > fleet["host_idle_kw"]).all()
 
 
-def test_old_cards_are_in_the_cheap_north_and_new_cards_in_the_expensive_zones(fleet):
-    north = fleet[fleet["zone"].isin(["SE-SE1", "SE-SE2"])]
-    expensive = fleet[fleet["zone"].isin(["SE-SE4", "DE-LU", "PL"])]
-    assert len(north) > 0 and set(north["card_type"]) <= OLD_CARDS
-    assert len(expensive) > 0 and set(expensive["card_type"]) <= NEW_CARDS
-    assert set(fleet["card_type"]) == OLD_CARDS | NEW_CARDS
+def test_every_site_has_the_same_cards_with_the_same_ages(fleet):
+    assert set(fleet["card_type"]) == CARD_TYPES
+    columns = ["card_type", "n_gpus", "host_idle_kw", "host_active_kw", "age_flh", "value_eur"]
+    first = fleet[fleet["site"] == fleet["site"].iloc[0]][columns].reset_index(drop=True)
+    for _, cards in fleet.groupby("site"):  # 8 sites
+        pd.testing.assert_frame_equal(cards[columns].reset_index(drop=True), first)
+
+
+def test_every_site_can_run_the_largest_job_of_the_trace(fleet, specs):
+    """A job needs up to 8 GPUs in one server and up to 32 GB on each card."""
+    mem_gb = fleet["card_type"].map(specs.set_index("card_type")["mem_gb"])
+    big = fleet[(fleet["n_gpus"] == 8) & (mem_gb >= 32)]
+    assert set(big["site"]) == set(fleet["site"])
+
+
+def test_the_card_mix_follows_the_real_cluster_of_the_job_trace(fleet):
+    shares = fl.mix_shares()
+    assert shares["real_cluster_pct"].sum() == pytest.approx(100) and shares["our_site_pct"].sum() == pytest.approx(100)
+    assert (shares["real_cluster_pct"] - shares["our_site_pct"]).abs().max() < 5  # at most 5 percentage points away
+    assert sum(fl.TRACE_CLUSTER_GPUS.values()) == c.REAL_CLUSTER_GPUS == 6742
+    # the fleet file has the shares of SITE_SET
+    in_file = fleet["card_type"].map(fl.CARD_GROUP).value_counts(normalize=True) * 100
+    assert in_file.to_dict() == pytest.approx(shares["our_site_pct"].to_dict())
 
 
 def test_older_card_types_are_older_and_ages_differ_inside_a_site(fleet):

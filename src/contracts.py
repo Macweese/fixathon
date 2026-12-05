@@ -109,6 +109,9 @@ FLEET_COLUMNS = ["card", "server", "site", "zone", "card_type", "n_gpus", "host_
 GPU_SPEC_COLUMNS = ["card_type", "active_kw", "idle_kw", "mem_gb", "speed_training", "speed_inference",
                     "precisions", "embodied_kg", "source", "is_mock"]
 REFERENCE_CARD = "H100"  # work is counted in hours on this card
+# REAL: the number of GPUs in the cluster that our jobs come from (Alibaba PAI, 2020). Counted from the file
+# pai_machine_spec.csv of the trace. We scale the saving of our small fleet to a fleet of this size.
+REAL_CLUSTER_GPUS = 6742
 
 # --- Table: jobs. One row for each job. --------------------------------------------------------
 # job_class     one of JOB_CLASSES (simulated labels, see DESIGN.md "Decisions")

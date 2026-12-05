@@ -51,7 +51,7 @@ This builds one week of jobs from the Alibaba GPU trace. The first run downloads
 python -m src.schedule
 ```
 
-This places every job with four strategies and writes the result files. It also runs the checks that the app shows: other move costs, other random draws and one lever at a time. It takes about 8 minutes. It reads the carbon price of today. If it cannot read it, it uses a saved price and says so.
+This places every job with four strategies and writes the result files. It also runs the checks that the app shows: the eight ways to place the large job owners, other move costs, other random draws and one lever at a time. It takes about 10 minutes. It reads the carbon price of today. If it cannot read it, it uses a saved price and says so.
 
 To put your results into the saved copy (only if the team agrees, because the numbers in the pitch change):
 
@@ -68,7 +68,7 @@ python -m src.save_data
 | `src/build_grid.py` | Gets the real prices, generation and temperature. Calculates the carbon intensity. |
 | `src/jobs.py` | Reads one week of real jobs from the Alibaba GPU trace and gives each job a class and a deadline (our rules) |
 | `src/owners.py` | Gives each user of the trace a home site (our rule) |
-| `src/fleet.py` | Writes the GPU spec table (real values) and the fleet and site tables (invented) in `config/` |
+| `src/fleet.py` | Writes the GPU spec table (real values) and the fleet and site tables (invented) in `config/`. Every site has the same cards. The mix of cards follows the real cluster of the job trace. |
 | `src/pue.py` | Cooling: the PUE of a site for an outside temperature |
 | `src/carbon_price.py` | Reads the EU carbon price |
 | `src/wear_cost.py` | The wear cost: a Weibull failure curve, fitted to the Titan GPU data |

@@ -6,6 +6,7 @@ It writes config/gpu_specs.csv, config/router_sites.csv and config/fleet.csv.
 What is real and what is not:
 - GPU specs: REAL numbers from the Epoch AI hardware CSV. The power model and some CO2 values are assumptions.
 - Sites and fleet: INVENTED (is_mock = True on every row). The zones and cities are real.
+  Every site has the same cards. The share of each kind of card follows a REAL cluster (see part 3).
 The formats are in src/contracts.py. The design is in docs/DESIGN.md.
 """
 
@@ -21,6 +22,7 @@ from src.contracts import (
     FLEET_PATH,
     GPU_SPEC_COLUMNS,
     GPU_SPECS_PATH,
+    REAL_CLUSTER_GPUS,
     REFERENCE_CARD,
     ROUTER_SITES_PATH,
     SITE_COLUMNS,
@@ -158,18 +160,19 @@ SITE_TYPE_DEFAULTS = pd.DataFrame(
     columns=["site_type", "pue_free", "pue_mech", "adder_eur_mwh", "stays_on"],
 )
 
-# The 8 sites: one in each zone, in the city of ZONE_PLACES. (site, zone, site type)
-# The story of the demo: OLD cards are in the cheap north (SE-SE1, SE-SE2).
-# NEW cards are in the expensive zones (SE-SE4, DE-LU, PL).
+# The 8 sites: one data center in each zone, in the city of ZONE_PLACES. (site, zone, site type)
+# Every site is the same kind of site and has the same cards (SITE_SET in part 3).
+# So the sites differ only in their grid (price, carbon) and their weather.
+# The saving of the router cannot come from the way we laid out the fleet.
 SITES = [
     ("lulea-dc", "SE-SE1", "datacenter"),
     ("sundsvall-dc", "SE-SE2", "datacenter"),
-    ("stockholm-uni", "SE-SE3", "university"),
+    ("stockholm-dc", "SE-SE3", "datacenter"),
     ("malmo-dc", "SE-SE4", "datacenter"),
-    ("oslo-rigs", "NO-NO1", "rig"),       # a few office PCs, counted as one small site
+    ("oslo-dc", "NO-NO1", "datacenter"),
     ("helsinki-dc", "FI", "datacenter"),
     ("frankfurt-dc", "DE-LU", "datacenter"),
-    ("warsaw-rigs", "PL", "rig"),         # a few office PCs, counted as one small site
+    ("warsaw-dc", "PL", "datacenter"),
 ]
 
 
@@ -189,36 +192,43 @@ def build_sites() -> pd.DataFrame:
 # Part 3: the fleet (invented: is_mock = True on every row)
 # =============================================================================================
 
-# What stands at each site: (site, card type, number of servers, GPUs in each server).
-# One server has one card type. Datacenters and the university have servers with 8 GPUs. A rig PC has 1 or 2.
-# The size is chosen so that the real jobs of the demo week are about 60 % of what the fleet can do
-# in that week (the plan asks for 50 to 70 %: with less work, no card is ever short and nothing differs).
-FLEET_LAYOUT = [
-    ("lulea-dc", "V100", 2, 8),
-    ("lulea-dc", "A100", 1, 8),
-    ("sundsvall-dc", "V100", 2, 8),
-    ("sundsvall-dc", "A100", 1, 8),
-    ("stockholm-uni", "V100", 1, 8),
-    ("stockholm-uni", "A100", 1, 8),
-    ("malmo-dc", "H100", 2, 8),
-    ("oslo-rigs", "RTX3090", 6, 1),
-    ("oslo-rigs", "RTX3090", 3, 2),
-    ("helsinki-dc", "A100", 1, 8),
-    ("helsinki-dc", "H100", 1, 8),
-    ("frankfurt-dc", "H100", 2, 8),
-    ("warsaw-rigs", "RTX4090", 6, 1),
-    ("warsaw-rigs", "RTX4090", 3, 2),
-]
+# REAL: the GPUs of the cluster that our jobs come from (Alibaba PAI, July and August 2020).
+# We counted them in the file pai_machine_spec.csv of the trace: 6,742 GPUs on 1,814 GPU machines.
+# MISC is the name of the trace for older card types.
+TRACE_CLUSTER_GPUS = {"V100M32": 1080, "V100": 832, "P100": 1596, "MISC": 2240, "T4": 994}
+# We put the card types of the trace into four groups (OUR reading of the trace):
+TRACE_GROUP = {"V100M32": "newest generation", "V100": "newest generation", "P100": "one generation older",
+               "MISC": "older cards", "T4": "small cards"}
+# ASSUMPTION: the card types of today that stand for each group. The T4 is a small, cheap card,
+# so consumer cards stand for it.
+CARD_GROUP = {"H100": "newest generation", "A100": "one generation older", "V100": "older cards",
+              "RTX4090": "small cards", "RTX3090": "small cards"}
 
-# Power of a server WITHOUT its GPUs, kW (ASSUMPTION, "Demo site defaults" in DESIGN.md).
+# What stands at EVERY site: (card type, number of servers, GPUs in each server). One server has one card type.
+# ASSUMPTION: a fleet of today has the same share of each group as the real cluster of 2020.
+# Why 32 cards: a job of the trace needs up to 8 GPUs in one server, and half of the work is in jobs
+# with 5 or more GPUs. So each site needs one server with 8 fast cards. In the real cluster the newest
+# generation is 28 % of the cards, and 8 of 32 cards is 25 %.
+# In the real cluster the newest and the oldest cards are in machines with 8 GPUs, the others in machines with 2.
+SITE_SET = [
+    ("H100", 1, 8),     # newest generation:     8 of 32 = 25.0 %  (real cluster: 28.4 %)
+    ("A100", 1, 8),     # one generation older:  8 of 32 = 25.0 %  (real cluster: 23.7 %)
+    ("V100", 1, 8),     # older cards:          12 of 32 = 37.5 %  (real cluster: 33.2 %)
+    ("V100", 1, 4),
+    ("RTX4090", 1, 2),  # small cards:           4 of 32 = 12.5 %  (real cluster: 14.7 %)
+    ("RTX3090", 1, 2),
+]
+CONSUMER_CARDS = ["RTX3090", "RTX4090"]  # these cards are in a PC, not in a server
+
+# Power of a machine WITHOUT its GPUs, kW (ASSUMPTION, "Demo site defaults" in DESIGN.md).
 SERVER_HOST_IDLE_KW = 0.8     # a server with 8 GPUs. A smaller server gets n_gpus / 8 of it.
 SERVER_HOST_ACTIVE_KW = 1.5
-RIG_HOST_IDLE_KW = 0.05       # one rig PC (50 W)
-RIG_HOST_ACTIVE_KW = 0.15     # one rig PC (150 W)
+RIG_HOST_IDLE_KW = 0.05       # one PC with consumer cards (50 W)
+RIG_HOST_ACTIVE_KW = 0.15     # one PC with consumer cards (150 W)
 
 # Age and price of each card type in the fleet.
 # years in service, load share: ASSUMPTION. Older card types have been in service for longer.
-#   A server card ran at full load for half of the time, a rig card for a quarter of the time.
+#   A server card ran at full load for half of the time, a consumer card for a quarter of the time.
 # new price: REAL, the column "Release price (USD)" of the Epoch row in EPOCH_NAME.
 #   (The H100 has no list price. Epoch uses an analyst report: 33,600 USD for each GPU in a DGX server.)
 CARD_FACTS = pd.DataFrame(
@@ -246,37 +256,60 @@ def card_value_eur(new_price_usd, age_flh):
     return np.asarray(new_price_usd) * EUR_PER_USD * 0.5 ** (np.asarray(age_flh) / VALUE_HALF_LIFE_FLH)
 
 
+def mix_shares() -> pd.DataFrame:
+    """Return the share of each group of cards, in %: in the real cluster of the job trace and at one of our sites."""
+    real = pd.Series(TRACE_CLUSTER_GPUS).groupby(pd.Series(TRACE_GROUP)).sum()
+    one_site = pd.DataFrame(SITE_SET, columns=["card_type", "n_servers", "n_gpus"])
+    ours = (one_site["n_servers"] * one_site["n_gpus"]).groupby(one_site["card_type"].map(CARD_GROUP)).sum()
+    groups = list(dict.fromkeys(CARD_GROUP.values()))  # the groups, newest first
+    return pd.DataFrame({"real_cluster_pct": real / real.sum() * 100, "our_site_pct": ours / ours.sum() * 100}).loc[groups]
+
+
 def build_fleet(seed: int = 0) -> pd.DataFrame:
     """Return the fleet table (FLEET_COLUMNS): one row for each card. The same seed gives the same table.
 
-    The seed only changes the ages (and so the values). The layout comes from FLEET_LAYOUT.
+    Every site gets the same cards, with the same ages (SITE_SET). The seed only changes the ages (and so the values).
     """
     rng = np.random.default_rng(seed)
-    layout = pd.DataFrame(FLEET_LAYOUT, columns=["site", "card_type", "n_servers", "n_gpus"])
+    layout = pd.DataFrame(SITE_SET, columns=["card_type", "n_servers", "n_gpus"])
 
-    # One row for each server.
+    # One row for each server of ONE site.
     servers = layout.loc[layout.index.repeat(layout["n_servers"])].reset_index(drop=True)
-    servers["server"] = servers["site"] + "-s" + (servers.groupby("site").cumcount() + 1).astype(str).str.zfill(2)
-    servers = servers.merge(build_sites()[["site", "zone", "site_type"]], on="site", how="left")
+    servers["server_no"] = (servers.index + 1).astype(str).str.zfill(2)
     servers = servers.merge(CARD_FACTS, on="card_type", how="left")
-    if servers[["zone", "new_price_usd"]].isna().any().any():
-        raise ValueError("FLEET_LAYOUT has a site that is not in SITES, or a card type that is not in CARD_FACTS.")
+    if servers["new_price_usd"].isna().any():
+        raise ValueError("SITE_SET has a card type that is not in CARD_FACTS.")
 
-    is_rig = servers["site_type"] == "rig"
+    in_pc = servers["card_type"].isin(CONSUMER_CARDS)
     size = servers["n_gpus"] / 8
-    servers["host_idle_kw"] = np.where(is_rig, RIG_HOST_IDLE_KW, SERVER_HOST_IDLE_KW * size).round(3)
-    servers["host_active_kw"] = np.where(is_rig, RIG_HOST_ACTIVE_KW, SERVER_HOST_ACTIVE_KW * size).round(3)
+    servers["host_idle_kw"] = np.where(in_pc, RIG_HOST_IDLE_KW, SERVER_HOST_IDLE_KW * size).round(3)
+    servers["host_active_kw"] = np.where(in_pc, RIG_HOST_ACTIVE_KW, SERVER_HOST_ACTIVE_KW * size).round(3)
     # The cards of a server were bought together: one draw of "years in service" for each server.
     servers["years"] = rng.uniform(servers["min_years"], servers["max_years"])
 
-    # One row for each card.
+    # One row for each card of ONE site.
     cards = servers.loc[servers.index.repeat(servers["n_gpus"])].reset_index(drop=True)
-    cards["card"] = cards["server"] + "-g" + (cards.groupby("server").cumcount() + 1).astype(str)
+    cards["card_no"] = (cards.groupby("server_no").cumcount() + 1).astype(str)
     spread = rng.uniform(1 - CARD_AGE_SPREAD, 1 + CARD_AGE_SPREAD, len(cards))
     cards["age_flh"] = (cards["years"] * HOURS_PER_YEAR * cards["load_share"] * spread).round()
     cards["value_eur"] = card_value_eur(cards["new_price_usd"], cards["age_flh"]).round()
-    cards["is_mock"] = True
-    return cards[FLEET_COLUMNS]
+
+    # The same cards at every site.
+    fleet = build_sites()[["site", "zone"]].merge(cards, how="cross")
+    fleet["server"] = fleet["site"] + "-s" + fleet["server_no"]
+    fleet["card"] = fleet["server"] + "-g" + fleet["card_no"]
+    fleet["is_mock"] = True
+    return fleet[FLEET_COLUMNS]
+
+
+def check_real_cluster() -> None:
+    """Stop if TRACE_CLUSTER_GPUS is not what the machine table of the trace says. It downloads 30 kB one time."""
+    from src.jobs import read_table  # here, so that the tests of this file do not need the trace code
+
+    machines = read_table("pai_machine_spec")
+    in_trace = machines[machines["cap_gpu"] > 0].groupby("gpu_type")["cap_gpu"].sum().to_dict()
+    if in_trace != TRACE_CLUSTER_GPUS or sum(in_trace.values()) != REAL_CLUSTER_GPUS:
+        raise ValueError(f"The machine table of the trace has {in_trace}. TRACE_CLUSTER_GPUS has {TRACE_CLUSTER_GPUS}.")
 
 
 # =============================================================================================
@@ -335,20 +368,26 @@ SITES_HEADER = [
     "REAL: zone (id of the Rebase Grid API), city, lat, lon (ZONE_PLACES in src/contracts.py).",
     "ASSUMPTION: site_type, pue_free, pue_mech, adder_eur_mwh, stays_on.",
     "  Source of the values: the table 'Demo site defaults' in docs/DESIGN.md.",
-    "  adder_eur_mwh: 15 for a datacenter and a university (DESIGN.md range 10 to 20), 75 for a rig (50 to 100).",
-    "  A site of type rig is a few home or office PCs, counted as one small site.",
-    "Story of the demo: old cards are in the cheap north (SE-SE1, SE-SE2).",
-    "  New cards are in the expensive zones (SE-SE4, DE-LU, PL).",
+    "  adder_eur_mwh: 15 for a datacenter (DESIGN.md range 10 to 20).",
+    "Every site is a data center of the same kind, with the same cards (config/fleet.csv).",
+    "  The sites differ only in their grid (price, carbon) and their weather.",
 ]
 
 FLEET_HEADER = [
     "One row for each GPU card. Written by: python -m src.fleet (build_fleet(seed=0)). Do not edit by hand.",
-    "The whole fleet is INVENTED: is_mock = True on every row. The layout is FLEET_LAYOUT in src/fleet.py.",
-    "ASSUMPTION host_idle_kw, host_active_kw: power of the server without its GPUs. 0.8 / 1.5 kW for a server",
-    "  with 8 GPUs, 0.05 / 0.15 kW for a rig PC ('Demo site defaults' in docs/DESIGN.md).",
+    "The whole fleet is INVENTED: is_mock = True on every row. The cards of one site are SITE_SET in src/fleet.py.",
+    "EVERY SITE HAS THE SAME 32 CARDS, with the same ages: 8 H100, 8 A100, 12 V100, 2 RTX4090, 2 RTX3090.",
+    "REAL: the share of each group of cards follows the cluster that our jobs come from (Alibaba PAI, 2020,",
+    "  6,742 GPUs, counted in pai_machine_spec.csv of the trace). Real cluster / our site:",
+    "  newest generation 28.4 % / 25.0 % (H100); one generation older 23.7 % / 25.0 % (A100);",
+    "  older cards 33.2 % / 37.5 % (V100); small cards 14.7 % / 12.5 % (RTX4090, RTX3090).",
+    "ASSUMPTION: a fleet of today has these shares, and these card types of today stand for the groups.",
+    "ASSUMPTION host_idle_kw, host_active_kw: power of the machine without its GPUs. 0.8 / 1.5 kW for a server",
+    "  with 8 GPUs (half of it for 4 GPUs), 0.05 / 0.15 kW for a PC with consumer cards",
+    "  ('Demo site defaults' in docs/DESIGN.md).",
     "ASSUMPTION age_flh (full-load hours) = years in service x 8760 x load share x (1 +- 10 %).",
     "  Years in service, one random draw for each server: V100 5 to 8, A100 3 to 6, H100 0.5 to 3,",
-    "  RTX3090 3 to 6, RTX4090 0.5 to 4. Load share: 0.5 for server cards, 0.25 for rig cards.",
+    "  RTX3090 3 to 6, RTX4090 0.5 to 4. Load share: 0.5 for server cards, 0.25 for consumer cards.",
     "ASSUMPTION value_eur = new price in EUR x 0.5 ^ (age_flh / 13140). So a card loses half of its value",
     "  every 3 years at half load. It is NOT a used-market price.",
     "  The new price is REAL: the release price in the Epoch AI ML hardware CSV (USD), V100 11458, A100 15000,",
@@ -360,6 +399,7 @@ FLEET_HEADER = [
 def main() -> None:
     epoch = read_epoch()
     check_release_prices(epoch)
+    check_real_cluster()
     specs, sites, fleet = build_gpu_specs(epoch), build_sites(), build_fleet(seed=0)
 
     write_csv(specs, GPU_SPECS_PATH, gpu_specs_header())
@@ -370,8 +410,13 @@ def main() -> None:
     print(specs.drop(columns="source").to_string(index=False))
     print(f"\nWrote {ROUTER_SITES_PATH.name}: {len(sites)} sites (all invented).")
     print(f"Wrote {FLEET_PATH.name}: {len(fleet)} cards in {fleet['server'].nunique()} servers (all invented).")
-    print(fleet.groupby(["site", "card_type"]).agg(cards=("card", "size"), mean_age_flh=("age_flh", "mean"),
-                                                   mean_value_eur=("value_eur", "mean")).round(0).to_string())
+    one_site = fleet[fleet["site"] == fleet["site"].iloc[0]]
+    print("The cards of each site:")
+    print(one_site.groupby(["server", "card_type"]).agg(cards=("card", "size"), mean_age_flh=("age_flh", "mean"),
+                                                        mean_value_eur=("value_eur", "mean")).round(0).to_string())
+    print("\nShare of each group of cards, %:")
+    print(mix_shares().round(1).to_string())
+    print(f"\nThe real cluster has {REAL_CLUSTER_GPUS:,} GPUs: {REAL_CLUSTER_GPUS / len(fleet):.1f} times our fleet.")
 
 
 if __name__ == "__main__":

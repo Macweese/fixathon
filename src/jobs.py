@@ -98,6 +98,7 @@ TABLE_COLUMNS = {
     "pai_sensor_table": ["job_name", "task_name", "worker_name", "inst_id", "machine", "gpu_name",
                          "cpu_usage", "gpu_wrk_util", "avg_mem", "max_mem", "avg_gpu_wrk_mem",
                          "max_gpu_wrk_mem", "read", "write", "read_count", "write_count"],
+    "pai_machine_spec": ["machine", "gpu_type", "cap_cpu", "cap_mem", "cap_gpu"],
 }
 # The SHA-256 of each file, from the README of the trace. A download with another value is refused.
 SHA256 = {

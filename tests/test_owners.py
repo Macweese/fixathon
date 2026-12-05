@@ -51,3 +51,14 @@ def test_a_user_whose_jobs_fit_nowhere_together_goes_where_most_of_its_work_fits
     fleet = FLEET[FLEET["site"] == "small"]
     jobs, users = make_jobs([("a", 1, 1.0, 8, "fp16"), ("a", 4, 0.1, 8, "fp16")])
     assert balanced_homes(jobs, users, fleet, SPECS).tolist() == ["small", "small"]
+
+
+def test_first_site_says_which_of_two_equal_sites_gets_the_largest_user():
+    # Two sites with the same cards. The rule cannot choose, so `first_site` does.
+    fleet = pd.DataFrame({
+        "card": ["a1", "a2", "b1", "b2"], "server": ["a", "a", "b", "b"], "site": ["east", "east", "west", "west"],
+        "card_type": ["H100"] * 4, "n_gpus": [2] * 4,
+    })
+    jobs, users = make_jobs([("large", 1, 5.0, 8, "fp16"), ("small", 1, 1.0, 8, "fp16")])
+    assert balanced_homes(jobs, users, fleet, SPECS).tolist() == ["east", "west"]
+    assert balanced_homes(jobs, users, fleet, SPECS, first_site=1).tolist() == ["west", "east"]

@@ -9,6 +9,10 @@ The trace has users, but no sites. Our fleet is invented. So we must decide whic
 
 This rule makes the baseline STRONG: each owner can run its own jobs at home, and no owner has much
 more work than its own cards can do. A weaker baseline would make our router look better.
+
+Two users of the trace are very large. With equal sites, the rule cannot say which site gets them:
+`first_site` decides it. The result depends on it (a large owner in a zone with dirty power gains
+the most from the router). So src/schedule.py runs every choice of `first_site` and shows a typical one.
 """
 
 import pandas as pd
@@ -34,16 +38,21 @@ def jobs_fit_site(jobs: pd.DataFrame, fleet: pd.DataFrame, specs: pd.DataFrame) 
     return fits
 
 
-def balanced_homes(jobs: pd.DataFrame, users: pd.Series, fleet: pd.DataFrame, specs: pd.DataFrame) -> pd.Series:
+def balanced_homes(jobs: pd.DataFrame, users: pd.Series, fleet: pd.DataFrame, specs: pd.DataFrame,
+                   first_site: int = 0) -> pd.Series:
     """Return the home site of each job. `users` is the user of each job (same index as `jobs`).
 
     All jobs of a user get the same site. A user whose jobs fit at no single site gets the site
-    where most of its work fits.
+    where most of its work fits. If two sites are equally loaded, the first one in the site order wins.
+    The site order is the alphabet, started at site number `first_site`: so `first_site` says which site
+    gets the largest user.
     """
     capacity = site_capacity(fleet, specs).sort_index()
+    order = list(capacity.index[first_site:]) + list(capacity.index[:first_site])
+    capacity = capacity[order]
     work = jobs["k_gpus"] * jobs["work_h100_h"]
     fits = jobs_fit_site(jobs, fleet, specs)
-    all_fit = fits.groupby(users).all()                    # [user, site]: every job of the user fits
+    all_fit = fits.groupby(users).all()[order]             # [user, site]: every job of the user fits
     work_that_fits = fits.mul(work, axis=0).groupby(users).sum()
     user_work = work.groupby(users).sum().sort_values(ascending=False, kind="stable")
 

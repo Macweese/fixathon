@@ -25,6 +25,7 @@ from src.contracts import DEMO_END, DEMO_START, REFERENCE_CARD, SPEED_COLUMN, ST
 from src.cost import SLOT
 from src.crosszone import COST_PARTS as REPLAY_PARTS
 from src.crosszone import cross_zone_replay
+from src.fleet import CARD_GROUP, TRACE_GROUP, mix_shares
 from src.pue import FREE_BELOW_C, MECH_ABOVE_C
 from src.views import CLASS_LABELS, STRATEGY_LABELS, fmt_eur, fmt_number
 
@@ -205,6 +206,41 @@ def strategy_table(table: pd.DataFrame):
     return shown.rename_axis("Strategy").style.format("{:,.0f}")
 
 
+def scaled_block(saved: dict, scale: dict | None) -> None:
+    """Show the saving of the week multiplied up to the size of the real cluster. It is an estimate."""
+    scaled = views.scaled_savings(saved, scale)
+    if scaled is None:  # results.json of an older run does not have the key "scale"
+        return
+    with st.container(border=True):
+        st.markdown("**Scaled to a real cluster**")
+        left, right, words = st.columns([1, 1, 2])
+        left.metric("Cost saved in the week, scaled", fmt_eur(scaled["eur_saved"]))
+        left.caption(f"{fmt_eur(saved['eur_saved'])} x {scale['factor']:.1f}. Estimate, not simulated.")
+        right.metric("CO2 avoided in the week, scaled", views.fmt_co2_large(scaled["co2_kg_avoided"]))
+        right.caption(f"{fmt_number(saved['co2_kg_avoided'], 'kg CO2e')} x {scale['factor']:.1f}. Estimate, not simulated.")
+        with words:
+            st.markdown(views.scale_sentence(scale) + " The two GPU numbers above are not scaled.")
+            st.info("This is an estimate. We did not simulate a fleet of this size. "
+                    "It assumes the same mix of cards and the same jobs for each card.")
+
+
+def large_owners_block(results: dict, city: dict) -> None:
+    """Show how the saving moves with the place of the two large owners: one sentence and a small table."""
+    homes = views.home_table(results.get("home_steps"), results.get("home_shown"), city)
+    if homes is None:  # results.json of an older run does not have the key "home_steps"
+        return
+    st.markdown("**Where the large owners sit.** " + views.home_sentence(homes))
+    shown = homes.assign(shown=homes["shown"].map({True: "yes", False: ""})).rename(columns={
+        "choice": "Choice", "busiest_site": "Busiest owner site", "eur_change_pct": "Cost against the baseline (%)",
+        "co2_change_pct": "CO2 against the baseline (%)", "shown": "Shown on this page"})
+    bold = homes["shown"].map({True: "font-weight: 700", False: ""})
+    st.dataframe(shown.style.apply(lambda column: bold, axis=0).format(
+        {"Cost against the baseline (%)": "{:+.1f}", "CO2 against the baseline (%)": "{:+.1f}"}),
+        hide_index=True, width="content")
+    st.caption("Busiest owner site: the site whose own jobs need the largest share of what its cards can do. "
+               "Assumed: which owner sits at which site. The trace does not say it.")
+
+
 def savings_tab(data: dict) -> None:
     """Tab 1: the headline numbers, the four strategies, the GPUs not bought, the work by card type."""
     results = data["results"]
@@ -243,9 +279,11 @@ def savings_tab(data: dict) -> None:
                        f"The shared pool must buy {capacity.get('gpus_pooled', 0):,}.")
         col[3].metric("Manufacturing CO2 of those GPUs", fmt_number(capacity["embodied_kg_avoided"], "kg CO2e"))
         col[3].caption(one_card)
+    scaled_block(saved, results.get("scale"))
     for sentence in (views.waiting_sentence(results.get("waiting")), views.seed_sentence(results.get("seed_steps"))):
         if sentence:  # results.json of an older run does not have these keys
             st.markdown(sentence)
+    large_owners_block(results, data["sites"].set_index("site")["city"].to_dict())
     st.caption(
         f"One week: {DEMO_START:%d %b} to {DEMO_END - SLOT:%d %b %Y}. {results.get('jobs', 0):,} jobs on {results.get('cards', 0):,} GPUs. "
         f"Carbon price: {lam:,.2f} EUR for each tonne of CO2. The numbers are small because it is one week on a small fleet. "
@@ -343,7 +381,9 @@ def savings_tab(data: dict) -> None:
                             "This is the careful number. It is the headline at the top.")
         st.caption(
             "Assumed: the fleet, and the home site, the class and the deadline of each job. These numbers depend strongly on them: "
-            "an owner with many jobs and few cards must buy many. The scheduler does not optimise this number. It is a report.")
+            "an owner whose jobs need more than its own cards can do must buy many. "
+            + ("Every site has the same cards, so the owners differ only in their jobs. " if views.cards_at_each_site(data["fleet"]) else "")
+            + "The scheduler does not optimise this number. It is a report.")
 
     # --- Work by card type ---
     work = results.get("work_h100_gpu_hours_by_card_type")
@@ -364,7 +404,8 @@ def savings_tab(data: dict) -> None:
                 text = ", ".join(f"{STRATEGY_LABELS.get(s, s)} {share:.0%}" for s, share in busy.items())
                 st.caption(f"Share of all card-hours of the week in which a card runs a job: {text}. "
                            "Old cards are slower, so the same work keeps them busy for longer.")
-        st.caption("Assumed: the fleet (which cards exist, and where). Real: the speed of each card type (Epoch AI).")
+        same = " Every site has the same cards, so no card type belongs to one place." if views.cards_at_each_site(data["fleet"]) else ""
+        st.caption(f"Assumed: the fleet (which cards exist).{same} Real: the speed of each card type (Epoch AI).")
 
     # --- Wear check ---
     wear_steps = [step for step in results.get("wear_steps", []) if {"ours", "operational"} <= set(step.get("summary", {}))]
@@ -641,10 +682,13 @@ def replay_tab(data: dict) -> None:
         facts.index = ["Old card", "New card"]
         st.dataframe(facts.T.style.format("{:.3f}"), width="stretch")
     adders = {option: sites.at[pair[0], "adder_eur_mwh"] for option, pair in (("old card", old), ("new card", new))}
+    if adders["old card"] == adders["new card"]:
+        fee = f"{adders['old card']:.0f} EUR/MWh at both sites"
+    else:
+        fee = f"{adders['old card']:.0f} EUR/MWh at the old card's site, {adders['new card']:.0f} EUR/MWh at the new card's site"
     st.caption(
         f"Assumed: the two cards (their age and value come from the invented fleet), the wear model, the PUE of each site, "
-        f"and the fee added to the price ({adders['old card']:.0f} EUR/MWh at the old card's site, "
-        f"{adders['new card']:.0f} EUR/MWh at the new card's site). Real: the prices, the carbon intensity, the temperature and the card speeds. "
+        f"and the fee added to the price ({fee}). Real: the prices, the carbon intensity, the temperature and the card speeds. "
         f"Carbon price: {params.carbon_price_eur_t:,.2f} EUR/t. The cost of moving the data is left out: both cards get the same job.")
 
 
@@ -752,6 +796,21 @@ def facts_table(data: dict) -> pd.DataFrame:
         price_status, price_note = "FALLBACK", price_note + ". The price service did not answer. This is the saved value of our design document."
     else:
         price_status = "Real"
+    is_mock = f"Invented: is_mock is True on {fleet['is_mock'].mean():.0%} of the rows."
+    cards = views.cards_at_each_site(fleet)
+    if cards:  # every site has the same cards
+        n_sites = fleet["site"].nunique()
+        fleet_note = f"{len(fleet):,} cards: the same {len(fleet) // n_sites} at each of {n_sites} sites ({cards}). {is_mock}"
+    else:
+        fleet_note = f"{len(fleet):,} cards. {is_mock}"
+    same_kind = sites[["site_type", "pue_free", "pue_mech", "adder_eur_mwh", "stays_on"]].drop_duplicates()
+    if len(same_kind) == 1:
+        sites_note = (f"{len(sites):,} sites of the same kind ({same_kind['site_type'].iloc[0]}). "
+                      "The sites differ only in grid and weather.")
+    else:
+        sites_note = f"{len(sites):,} sites."
+    scale = results.get("scale", {})
+    cluster = f"{scale['real_cluster_gpus']:,} GPUs. " if "real_cluster_gpus" in scale else ""
     rows = [
         ("Day-ahead prices for each 15 minutes", "Real", "Rebase Grid API (ENTSO-E data)",
          (f"{slots['zone'].nunique()} zones, {slots['ts'].min():%d %b} to {slots['ts'].max():%d %b %Y}. "
@@ -768,10 +827,13 @@ def facts_table(data: dict) -> pd.DataFrame:
          f"Shape = {results.get('weibull_beta', float('nan')):.3f}. The Titan boards were a bad case, not a rule for all GPUs."),
         ("Manufacturing CO2 of a card", "Real for the H100, estimated for the others", "NVIDIA product carbon footprint (H100)",
          "Used only for the GPUs not bought, and for a failed card that is replaced."),
-        ("The fleet: cards, servers, ages", "Assumed", "config/fleet.csv",
-         f"{len(fleet):,} cards. Invented: is_mock is True on {fleet['is_mock'].mean():.0%} of the rows."),
+        ("Share of each group of cards in a real cluster", "Real", "Machine table (pai_machine_spec.csv) of the Alibaba GPU cluster trace 2020",
+         f"{cluster}It is the cluster that the jobs come from. The four groups are our reading of its card types. See the table below."),
+        ("The fleet: cards, servers, ages", "Assumed", "config/fleet.csv", fleet_note),
+        ("Which card of today stands for each group", "Assumed", "Our rule",
+         "The real cluster has the cards of 2020. We put cards of today in their place. See the table below."),
         ("The sites: type, place in a zone", "Assumed", "config/router_sites.csv",
-         f"{len(sites):,} sites. Invented: is_mock is True on {sites['is_mock'].mean():.0%} of the rows. Only the zone and the city are real."),
+         f"{sites_note} Invented: is_mock is True on {sites['is_mock'].mean():.0%} of the rows. Only the zone and the city are real."),
         ("Job class, number format, deadline, home site, stay at home", "Assumed", "Our rules",
          (f"The trace does not have them. The classes are drawn at random. The deadline of online inference is "
           f"{results.get('params', {}).get('runtime_buffer', float('nan')):g} x its runtime in the trace, so on a faster card it has a little room.")),
@@ -819,6 +881,19 @@ def facts_tab(data: dict) -> None:
                 "So the savings are the result of a model, not a measurement.")
     st.table(facts_table(data))
 
+    st.subheader("The cards at each site")
+    st.markdown(views.fleet_sentence(data["fleet"]) or "The sites do not have the same cards. See the fleet table at the end of this tab.")
+    mix = views.mix_table(mix_shares(), CARD_GROUP, TRACE_GROUP).rename(columns={
+        "group": "Group of cards", "cards_in_real_cluster": "Cards in the real cluster (2020)",
+        "cards_of_today": "Cards of today in our fleet", "real_cluster_pct": "Share in the real cluster (%)",
+        "our_site_pct": "Share at each of our sites (%)"})
+    st.dataframe(mix.style.format({"Share in the real cluster (%)": "{:.1f}", "Share at each of our sites (%)": "{:.1f}"}),
+                 hide_index=True, width="content")
+    st.caption("Real: the share in the real cluster (GPUs counted in the machine table of the trace). "
+               "Assumed: the four groups, and which cards of today stand for each group. "
+               "MISC is the name of the trace for older card types. "
+               "Our shares are not the same as the real ones because one site is small and its cards come in whole servers.")
+
     st.subheader("The numbers of the cost model in this run")
     st.table(params_table(results))
     st.caption(f"Assumed: every number in this table except the carbon price and the shape of the failure curve. "
@@ -854,7 +929,8 @@ def main() -> None:
     results = data["results"]
 
     st.markdown("We send each compute job to a GPU that already exists and is idle, at the place and hour where power is "
-                "cheap and clean. This page shows one week: real jobs, real prices and real grid carbon, on an **assumed** fleet.")
+                "cheap and clean. This page shows one week: real jobs, real prices and real grid carbon, on an **assumed** fleet. "
+                + (views.fleet_sentence(data["fleet"]) or ""))
     if results.get("slots_are_mock"):
         st.error("WARNING: the prices, carbon intensity and temperature are MOCK data. They are invented. No number on this page is real.")
     if results.get("jobs_are_mock"):

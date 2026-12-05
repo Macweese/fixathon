@@ -37,6 +37,7 @@ def test_co2_is_in_grams_below_one_kilogram():
 def test_a_difference_shows_its_sign():
     assert views.signed(views.fmt_eur, 0.002) == "+0.002 EUR"
     assert views.signed(views.fmt_co2, -0.012) == "-12 g CO2e"
+    assert views.signed(views.fmt_eur, -0.0000001) == views.signed(views.fmt_eur, 0.0)  # no "-0.000 EUR"
 
 
 # --- Savings screen --------------------------------------------------------------------------
@@ -290,3 +291,116 @@ def test_sentence_says_when_the_job_missed_the_deadline_rule():
     ours = placement("lulea-dc", "A100", "2026-11-24 01:00", total=0.012, elec=0.006, co2=0.010, wear=0.004, fallback=True)
     base = placement("malmo-dc", "H100", "2026-11-24 01:00", total=0.031, elec=0.020, co2=0.022, wear=0.002)
     assert views.job_sentence(JOB, ours, base, CITY).endswith("It missed the deadline rule and ran as a fallback.")
+
+
+# --- Savings screen: the week scaled to the real cluster -------------------------------------------
+SCALE = {"real_cluster_gpus": 1000, "fleet_cards": 40, "factor": 25.0}
+
+
+def test_large_co2_is_in_tonnes_from_1000_kg():
+    assert views.fmt_co2_large(999.4) == "999 kg CO2e"
+    assert views.fmt_co2_large(1000.0) == "1.00 t CO2e"
+    assert views.fmt_co2_large(11400.0) == "11.4 t CO2e"
+    assert views.fmt_co2_large(0.5) == "500 g CO2e"
+
+
+def test_scaled_savings_are_the_week_times_the_factor():
+    saved = views.savings(views.summary_table(SUMMARY))  # 50 EUR and 20 kg in the week
+    assert views.scaled_savings(saved, SCALE) == {"eur_saved": 1250.0, "co2_kg_avoided": 500.0}
+
+
+def test_scaled_savings_are_skipped_without_a_full_scale():
+    saved = views.savings(views.summary_table(SUMMARY))
+    assert views.scaled_savings(saved, None) is None
+    assert views.scaled_savings(saved, {"factor": 25.0}) is None
+    assert views.scale_sentence(None) is None
+    assert views.scale_sentence({}) is None
+
+
+def test_scale_sentence_is_made_from_the_numbers():
+    text = views.scale_sentence(SCALE)
+    assert "has 1,000 GPUs (real)" in text
+    assert "about 25 times our fleet of 40 cards" in text
+    assert "About 25 copies of our fleet and its jobs would save this much in the week." in text
+    assert "year" not in text
+
+
+# --- Savings screen: where the large owners sit ----------------------------------------------------
+def home_steps() -> list:
+    """Three ways to place the large owners. The baseline is 100 EUR and 100 kg, so the change is easy to read."""
+    places = [("north-dc", 80.0, 90.0), ("south-dc", 85.0, 70.0), ("east-dc", 78.0, 60.0)]
+    return [{"first_site": number, "busiest_home_site": site, "home_load_share": {site: 0.9},
+             "summary": {"ours": row(eur, co2), "operational": row(100.0, 100.0)}}
+            for number, (site, eur, co2) in enumerate(places)]
+
+
+def test_change_range_can_add_the_mean():
+    assert views.change_range("the cost", [-10.0, -20.0, -15.0], with_mean=True) == "the cost falls by 10.0 to 20.0 % (mean 15.0 %)"
+    assert views.change_range("the CO2", [1.0, 3.0], with_mean=True) == "the CO2 rises by 1.0 to 3.0 % (mean 2.0 %)"
+    assert views.change_range("the CO2", [-1.0, 3.0], with_mean=True) == "the CO2 changes by -1.0 to +3.0 % (mean +1.0 %)"
+
+
+def test_home_table_has_one_row_for_each_choice():
+    table = views.home_table(home_steps(), 1, {"north-dc": "Northtown"})
+    assert table["choice"].tolist() == [1, 2, 3]
+    assert table["busiest_site"].tolist() == ["Northtown", "south-dc", "east-dc"]  # the city name where we know it
+    assert table["eur_change_pct"].tolist() == pytest.approx([-20.0, -15.0, -22.0])
+    assert table["co2_change_pct"].tolist() == pytest.approx([-10.0, -30.0, -40.0])
+    assert table["shown"].tolist() == [False, True, False]
+
+
+def test_home_table_is_skipped_without_the_key():
+    assert views.home_table(None) is None
+    assert views.home_table([]) is None
+    assert views.home_table([{"first_site": 0, "summary": {"ours": row(1.0, 1.0)}}]) is None  # no baseline
+    assert views.home_sentence(None) is None
+
+
+def test_closest_to_mean_uses_cost_and_co2():
+    # Means: -19 % and -26.7 %. The gaps are 17.7, 7.3 and 16.3 percent points.
+    assert views.closest_to_mean(views.home_table(home_steps())) == 1
+
+
+def test_home_sentence_gives_the_range_and_the_mean():
+    text = views.home_sentence(views.home_table(home_steps(), 1))
+    assert text.startswith("Two owners of the trace are very large. The sites are equal, so we tried all 3 ways to place them.")
+    assert "The cost falls by 15.0 to 22.0 % (mean 19.0 %) and the CO2 falls by 10.0 to 40.0 % (mean 26.7 %)." in text
+    assert "This page shows the choice that is closest to the mean (choice 2)" in text
+
+
+def test_home_sentence_says_closest_to_the_mean_only_if_it_is_true():
+    text = views.home_sentence(views.home_table(home_steps(), 0))
+    assert "closest to the mean" not in text
+    assert text.endswith("This page shows choice 1.")
+    assert views.home_sentence(views.home_table(home_steps())).endswith("(mean 26.7 %).")  # no choice is marked
+
+
+# --- Last screen: the fleet --------------------------------------------------------------------------
+def small_fleet(extra: list | None = None) -> pd.DataFrame:
+    one_site = ["H100", "H100", "V100", "V100", "V100"]
+    rows = [("a-dc", card) for card in one_site] + [("b-dc", card) for card in one_site] + (extra or [])
+    return pd.DataFrame(rows, columns=["site", "card_type"])
+
+
+def test_cards_at_each_site_when_all_sites_are_the_same():
+    assert views.cards_at_each_site(small_fleet()) == "2 H100, 3 V100"
+    assert views.fleet_sentence(small_fleet()).startswith("Each of the 2 sites has the same 5 cards (2 H100, 3 V100).")
+    assert "assumed" in views.fleet_sentence(small_fleet())
+
+
+def test_cards_at_each_site_is_none_when_the_sites_differ():
+    different = small_fleet([("b-dc", "V100")])
+    assert views.cards_at_each_site(different) is None
+    assert views.fleet_sentence(different) is None
+
+
+def test_mix_table_lists_the_cards_of_each_group():
+    shares = pd.DataFrame({"real_cluster_pct": [60.0, 40.0], "our_site_pct": [50.0, 50.0]}, index=["new", "small"])
+    card_group = {"H100": "new", "RTX4090": "small", "RTX3090": "small"}
+    table = views.mix_table(shares, card_group, {"V100": "new", "T4": "small"})
+    assert table["group"].tolist() == ["new", "small"]
+    assert table["cards_in_real_cluster"].tolist() == ["V100", "T4"]
+    assert table["cards_of_today"].tolist() == ["H100", "RTX4090, RTX3090"]
+    assert table["real_cluster_pct"].tolist() == [60.0, 40.0]
+    assert table["our_site_pct"].tolist() == [50.0, 50.0]
+    assert "cards_in_real_cluster" not in views.mix_table(shares, card_group).columns

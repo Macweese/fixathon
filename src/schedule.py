@@ -36,6 +36,7 @@ from src.contracts import (
     KG_TO_T,
     MWH_TO_KWH,
     PLACEMENT_COLUMNS,
+    REAL_CLUSTER_GPUS,
     SLOT_H,
     SPEED_COLUMN,
     STRATEGIES,
@@ -478,6 +479,10 @@ def run_all(jobs: pd.DataFrame, fleet: pd.DataFrame, sites: pd.DataFrame, specs:
     results = {
         "jobs": len(jobs),
         "cards": len(fleet),
+        "sites": int(fleet["site"].nunique()),
+        "cards_by_type": fleet["card_type"].value_counts().to_dict(),
+        # The real cluster of the job trace, and how many of our fleets fit into it. The app scales the saving with it.
+        "scale": {"real_cluster_gpus": REAL_CLUSTER_GPUS, "fleet_cards": len(fleet), "factor": REAL_CLUSTER_GPUS / len(fleet)},
         "jobs_are_mock": bool(jobs["is_mock"].any()),
         "slots_are_mock": bool(slots["is_mock"].any()),
         "params": dataclasses.asdict(params),
@@ -506,6 +511,8 @@ def main() -> None:
 
     from src.carbon_price import carbon_price
     from src.contracts import (
+        DEMO_END,
+        DEMO_START,
         JOBS_PATH,
         PLACEMENTS_PATH,
         RESULTS_PATH,
@@ -517,33 +524,54 @@ def main() -> None:
         load_slots,
     )
     from src.jobs import read_trace_week, to_jobs
-    from src.owners import balanced_homes
+    from src.owners import balanced_homes, load_share
 
     fleet, sites, specs = load_fleet(), load_router_sites(), load_gpu_specs()
     slots = load_slots(SLOTS_PATH if SLOTS_PATH.exists() else SAVED_DIR / SLOTS_PATH.name)
     trace = read_trace_week()
 
-    def demo_jobs(seed: int) -> pd.DataFrame:
+    def demo_jobs(seed: int, first_site: int) -> pd.DataFrame:
         """The job week with one random draw of the assumed job classes, and a home site for each user."""
         table = to_jobs(trace, specs, fleet, seed=seed)
         users = table["job"].map(trace.set_index("job")["user"])
-        table["home_site"] = balanced_homes(table, users, fleet, specs)  # see src/owners.py
+        table["home_site"] = balanced_homes(table, users, fleet, specs, first_site)  # see src/owners.py
         return table
 
-    jobs = demo_jobs(SEEDS[0])
+    def ours_and_baseline(table: pd.DataFrame) -> dict:
+        parts = [schedule(table, fleet, sites, specs, slots, params, strategy=s) for s in ("ours", "operational")]
+        return summary(pd.concat(parts, ignore_index=True)).to_dict("index")
+
     price = carbon_price()
     params = dataclasses.replace(DEFAULT_PARAMS, carbon_price_eur_t=price["eur_t"])
     print(f"Carbon price: {price['eur_t']} EUR/t ({price['date']}{', FALLBACK' if price['is_fallback'] else ''})")
 
+    # Where do the large owners sit? The sites are equal, so the home rule cannot say it (src/owners.py).
+    # We run every choice. Then we show the run that is closest to the mean of all runs: a typical run, not the best.
+    week_hours = (DEMO_END - DEMO_START) / pd.Timedelta(hours=1)
+    home_steps = []
+    for first_site in range(fleet["site"].nunique()):
+        table = demo_jobs(SEEDS[0], first_site)
+        load = load_share(table, fleet, specs, week_hours)
+        print(f"Home sites, choice {first_site + 1}: the busiest owner site is {load.idxmax()} ...")
+        home_steps.append({"first_site": first_site, "busiest_home_site": load.idxmax(), "home_load_share": load.to_dict(),
+                           "summary": ours_and_baseline(table)})
+    change = pd.DataFrame([{key: step["summary"]["ours"][key] / step["summary"]["operational"][key] - 1
+                            for key in ("total_eur", "co2_kg")} for step in home_steps])
+    shown = int((change - change.mean()).abs().sum(axis=1).idxmin())
+    print(f"We show choice {shown + 1} (busiest owner site: {home_steps[shown]['busiest_home_site']}).")
+    jobs = demo_jobs(SEEDS[0], shown)
+
     placements, results = run_all(jobs, fleet, sites, specs, slots, params)
     results["carbon_price"] = price
+    results["home_steps"] = home_steps
+    results["home_shown"] = shown
 
     # The job classes are drawn at random. Does the result hold for other draws?
     world = prepare(fleet, sites, specs, slots, params)
     seed_steps = [{"seed": SEEDS[0], "summary": {s: results["summary"][s] for s in ("ours", "operational")}}]
     for seed in SEEDS[1:]:
         print(f"Other draw of the job classes: seed {seed} ...", flush=True)
-        other = demo_jobs(seed)
+        other = demo_jobs(seed, shown)
         seed_steps.append({"seed": seed, "summary": {
             s: summary(schedule(other, fleet, sites, specs, slots, params, s, world=world)).loc[s].to_dict()
             for s in ("ours", "operational")}})

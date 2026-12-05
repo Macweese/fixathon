@@ -79,7 +79,7 @@ def test_headline_numbers_equal_results_json(page, results):
         expected["New GPUs not bought"] = capacity["gpus_not_bought"]
         expected["Manufacturing CO2 of those GPUs"] = capacity["embodied_kg_avoided"]
     shown = {metric.label: metric.value for metric in page.metric}
-    assert list(shown) == list(expected)
+    assert list(shown)[:4] == list(expected)  # the four tiles at the top. The scaled tiles come after them.
     for label, value in expected.items():
         number, allowed_error = shown_number(shown[label])
         assert number == pytest.approx(value, abs=allowed_error), label
@@ -145,7 +145,7 @@ def test_new_result_keys_are_shown_when_the_file_has_them(page, results):
         assert views.late_jobs_sentence(results["seed_steps"]) in text
     if "levers" in keys:
         assert "What each part of the router does" in titles
-        table = find_table(page.tabs[0], "Cost against the baseline (%)")
+        table = find_table(page.tabs[0], "Missed deadline rule (jobs)")
         assert table.index.tolist() == ["Baseline", *[lever["name"] for lever in results["levers"]], views.OURS_ROW]
         assert table.at["Baseline", "Total (EUR)"] == pytest.approx(results["summary"]["operational"]["total_eur"])
         assert table.at[views.OURS_ROW, "CO2 (kg CO2e)"] == pytest.approx(results["summary"]["ours"]["co2_kg"])
@@ -156,6 +156,93 @@ def test_new_result_keys_are_shown_when_the_file_has_them(page, results):
         assert views.move_cost_sentence(moves, results["params"]["move_eur"]) in text
         shown = find_table(page.tabs[0], "Jobs moved")
         assert shown["Our router (EUR)"].tolist() == pytest.approx(moves["ours_eur"].tolist())
+
+
+def test_scaled_tiles_are_the_week_times_the_scale_factor(page, results):
+    """The key scale comes with the fleet that has the same cards at every site."""
+    if "scale" not in results:
+        pytest.skip("results.json is from a run without the key scale.")
+    summary, factor = results["summary"], results["scale"]["factor"]
+    assert factor == pytest.approx(results["scale"]["real_cluster_gpus"] / results["scale"]["fleet_cards"])
+    shown = {metric.label: metric.value for metric in page.metric}
+    assert list(shown)[4:] == ["Cost saved in the week, scaled", "CO2 avoided in the week, scaled"]
+    eur = (summary["operational"]["total_eur"] - summary["ours"]["total_eur"]) * factor
+    kg = (summary["operational"]["co2_kg"] - summary["ours"]["co2_kg"]) * factor
+    number, allowed_error = shown_number(shown["Cost saved in the week, scaled"])
+    assert number == pytest.approx(eur, abs=allowed_error)
+    assert shown["Cost saved in the week, scaled"].endswith(" EUR")
+    number, allowed_error = shown_number(shown["CO2 avoided in the week, scaled"])
+    if abs(kg) >= 1000:  # tonnes
+        assert shown["CO2 avoided in the week, scaled"].endswith(" t CO2e")
+        assert number == pytest.approx(kg / 1000, abs=allowed_error)
+    else:
+        assert shown["CO2 avoided in the week, scaled"].endswith(" kg CO2e")
+        assert number == pytest.approx(kg, abs=allowed_error)
+    # The estimate is said in normal text, not only in small text.
+    assert any(block.value.startswith("This is an estimate. We did not simulate a fleet of this size.") for block in page.tabs[0].info)
+    text = tab_text(page.tabs[0])
+    assert views.scale_sentence(results["scale"]) in text
+    assert "The two GPU numbers above are not scaled." in text
+
+
+def test_large_owner_table_equals_results_json(page, results):
+    if "home_steps" not in results:
+        pytest.skip("results.json is from a run without the key home_steps.")
+    steps = results["home_steps"]
+    table = find_table(page.tabs[0], "Busiest owner site")
+    assert len(table) == len(steps)
+    assert table["Choice"].tolist() == [step["first_site"] + 1 for step in steps]
+    cost = [(step["summary"]["ours"]["total_eur"] / step["summary"]["operational"]["total_eur"] - 1) * 100 for step in steps]
+    co2 = [(step["summary"]["ours"]["co2_kg"] / step["summary"]["operational"]["co2_kg"] - 1) * 100 for step in steps]
+    assert table["Cost against the baseline (%)"].tolist() == pytest.approx(cost)
+    assert table["CO2 against the baseline (%)"].tolist() == pytest.approx(co2)
+    marked = [number for number, mark in enumerate(table["Shown on this page"]) if mark]
+    assert marked == [results["home_shown"]]
+    assert not table["Busiest owner site"].str.endswith("-dc").any()  # city names, not site ids
+    # The page shows the run of the marked row: its numbers are the numbers of the summary.
+    shown_step = steps[results["home_shown"]]["summary"]
+    assert shown_step["ours"]["total_eur"] == pytest.approx(results["summary"]["ours"]["total_eur"])
+    assert shown_step["operational"]["co2_kg"] == pytest.approx(results["summary"]["operational"]["co2_kg"])
+    text = tab_text(page.tabs[0])
+    assert views.home_sentence(views.home_table(steps, results["home_shown"])) in text
+    assert f"we tried all {len(steps)} ways to place them" in text
+    assert "closest to the mean" in text
+
+
+def test_fleet_text_and_mix_table_follow_the_fleet_files(page):
+    from src.fleet import CARD_GROUP, mix_shares
+
+    fleet = src.contracts.load_fleet()
+    sentence = views.fleet_sentence(fleet)
+    if sentence is None:
+        pytest.skip("The sites of this fleet do not have the same cards.")
+    assert sentence in " ".join(block.value for block in page.markdown)  # in the page intro and in the last tab
+    assert sentence in tab_text(page.tabs[4])
+    facts = page.tabs[4].table[0].value
+    n_sites = fleet["site"].nunique()
+    assert f"{len(fleet):,} cards: the same {len(fleet) // n_sites} at each of {n_sites} sites" in facts.at["The fleet: cards, servers, ages", "Note"]
+    assert facts.at["The fleet: cards, servers, ages", "Status"] == "Assumed"
+    assert facts.at["Share of each group of cards in a real cluster", "Status"] == "Real"
+    assert facts.at["Which card of today stands for each group", "Status"] == "Assumed"
+    assert "The sites differ only in grid and weather." in facts.at["The sites: type, place in a zone", "Note"]
+    mix = find_table(page.tabs[4], "Share in the real cluster (%)")
+    shares = mix_shares()
+    assert mix["Group of cards"].tolist() == shares.index.tolist()
+    assert mix["Share in the real cluster (%)"].tolist() == pytest.approx(shares["real_cluster_pct"].tolist())
+    assert mix["Share at each of our sites (%)"].tolist() == pytest.approx(shares["our_site_pct"].tolist())
+    assert sorted(", ".join(mix["Cards of today in our fleet"]).split(", ")) == sorted(CARD_GROUP)
+    # Our share of each group is what the fleet file has at one site.
+    one_site = fleet[fleet["site"] == fleet["site"].iloc[0]]
+    in_file = one_site["card_type"].map(CARD_GROUP).value_counts(normalize=True) * 100
+    assert mix.set_index("Group of cards")["Share at each of our sites (%)"].to_dict() == pytest.approx(in_file.to_dict())
+
+
+def test_page_has_no_words_of_the_old_fleet(page):
+    text = " ".join(tab_text(tab) for tab in page.tabs) + " ".join(block.value for block in page.markdown)
+    facts = page.tabs[4].table[0].value
+    text = (text + " " + " ".join(facts["Note"]) + " " + " ".join(facts["Source"])).lower()
+    for word in ("rigs", "university", "old cards in the north", "few cards"):
+        assert word not in text, word
 
 
 def test_page_says_where_another_strategy_wins(page, results):
@@ -250,7 +337,7 @@ def test_mock_data_gets_a_clear_warning(folder, monkeypatch, tmp_path):
     assert any("MOCK" in block.value and "prices" in block.value for block in at.error)
 
 
-NEW_KEYS = ("waiting", "seed_steps", "levers", "move_cost_steps")
+NEW_KEYS = ("waiting", "seed_steps", "levers", "move_cost_steps", "scale", "sites", "cards_by_type", "home_steps", "home_shown")
 
 
 def run_on_changed_results(folder, monkeypatch, tmp_path, change) -> AppTest:
@@ -276,7 +363,11 @@ def test_page_runs_when_the_new_result_keys_are_missing(folder, monkeypatch, tmp
     assert "What each part of the router does" not in titles
     assert "What if moving a job costs more?" not in titles
     assert "The four strategies" in titles
-    assert "The price of the saving is waiting" not in tab_text(at.tabs[0])
+    text = tab_text(at.tabs[0])
+    assert "The price of the saving is waiting" not in text
+    assert "Scaled to a real cluster" not in text
+    assert "Where the large owners sit" not in text
+    assert not at.tabs[0].info
     assert len(at.metric) == 4
 
 
@@ -295,14 +386,36 @@ def test_page_shows_hand_made_new_result_keys(folder, results, monkeypatch, tmp_
         "move_cost_steps": [{"move_eur": 0.02, "summary": {"ours": row(80, 60, 5, 40), "operational": row(100, 100, 50)}},
                             {"move_eur": 0.5, "summary": {"ours": row(110, 65, 5, 20), "operational": row(100, 100, 50)}}],
     }
+    made["scale"] = {"real_cluster_gpus": 1000, "fleet_cards": 40, "factor": 25.0}
+    made["home_steps"] = [
+        {"first_site": 0, "busiest_home_site": "lulea-dc", "summary": {"ours": row(80, 90, 0), "operational": row(100, 100, 0)}},
+        {"first_site": 1, "busiest_home_site": "nowhere-dc", "summary": {"ours": row(85, 70, 0), "operational": row(100, 100, 0)}},
+        {"first_site": 2, "busiest_home_site": "frankfurt-dc", "summary": {"ours": row(78, 60, 0), "operational": row(100, 100, 0)}}]
+    made["home_shown"] = 1
     at = run_on_changed_results(folder, monkeypatch, tmp_path, lambda changed: changed.update(made))
     assert not at.exception
     text = tab_text(at.tabs[0])
+    # Scaled to a real cluster: the saving of the week times 25.
+    summary = results["summary"]
+    shown = {metric.label: metric.value for metric in at.metric}
+    assert len(shown) == 6
+    number, allowed_error = shown_number(shown["Cost saved in the week, scaled"])
+    assert number == pytest.approx((summary["operational"]["total_eur"] - summary["ours"]["total_eur"]) * 25, abs=allowed_error)
+    assert "has 1,000 GPUs (real). That is about 25 times our fleet of 40 cards." in text
+    assert "This is an estimate. We did not simulate a fleet of this size." in at.tabs[0].info[0].value
+    # Where the large owners sit.
+    assert "we tried all 3 ways to place them. The cost falls by 15.0 to 22.0 % (mean 19.0 %)" in text
+    assert "and the CO2 falls by 10.0 to 40.0 % (mean 26.7 %). This page shows the choice that is closest to the mean (choice 2)" in text
+    homes = find_table(at.tabs[0], "Busiest owner site")
+    assert homes["Choice"].tolist() == [1, 2, 3]
+    assert homes["Busiest owner site"].tolist()[1] == "nowhere-dc"  # a site that the site table does not know
+    assert homes["Busiest owner site"].tolist()[0] != "lulea-dc"    # a city name
+    assert [bool(mark) for mark in homes["Shown on this page"]] == [False, True, False]
     assert "starts a median of 3.5 hours after it arrives (baseline: 0.5 hours)" in text
     assert "25 % of all jobs start more than 12 hours after they arrive (baseline: 10 %)" in text
     assert "Over 2 draws the cost falls by 10.0 to 20.0 % and the CO2 falls by 30.0 to 40.0 %. This page shows draw 0." in text
     assert "Over 2 draws our router is late for 5 to 9 jobs and the baseline for 30 to 50 jobs." in text
-    levers = find_table(at.tabs[0], "Cost against the baseline (%)")
+    levers = find_table(at.tabs[0], "Missed deadline rule (jobs)")
     assert levers.index.tolist()[1:3] == ["Only wait", "Only move"]
     assert levers.loc["Only move", "Total (EUR)"] == 105
     assert views.lever_sentence(views.lever_table(results["summary"], made["levers"])) in text
