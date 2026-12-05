@@ -62,6 +62,7 @@ python -m src.save_data
 | `src/save_data.py` | Writes the small copy of real data into `saved_data/` |
 | `docs/DATA_NOTES.md` | What we checked about the data, and its limits |
 | `docs/research/` | The findings and open risks for each long job |
+| `docs/deck/` | A PowerPoint copy of the pitch deck. [docs/SUBMISSION.md](docs/SUBMISSION.md) says how to make the Google Slides deck. |
 
 Run the tests:
 

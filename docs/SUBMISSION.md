@@ -77,6 +77,10 @@ The organisers say: "Don't use the last minutes for big fixes."
 6. Select **Share**. Below "General access", select **Anyone with the link**, role **Viewer**.
 7. Read every slide. Change the words into your own words.
 
+**If step 1 or step 2 does not work:** use the copy in the repository, [deck/TeamName_Energy_Track3.pptx](deck/TeamName_Energy_Track3.pptx). It has the same eight slides, and you can change each text. Download the file and continue with step 3.
+
+This copy was not tested in Google Slides. After step 4, look at every slide: is a text too long for its box? The deck uses the fonts Space Grotesk and Inter. Both are Google Fonts. If Google Slides shows a different font, that is not a problem.
+
 ## How to record the video
 
 1. Get the newest `main` (`git pull`). Start the app: `streamlit run app.py`. Make sure that there is no red MOCK warning.
