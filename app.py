@@ -1,4 +1,4 @@
-"""The app: what does the idle-GPU router save in one week of real jobs, prices and grid carbon?
+"""The app of reGPU: what does the idle-GPU router save in one week of real jobs, prices and grid carbon?
 
 Run:  streamlit run app.py
 
@@ -34,7 +34,7 @@ from src.fleet import CARD_GROUP, TRACE_GROUP, mix_shares
 from src.pue import FREE_BELOW_C, MECH_ABOVE_C
 from src.views import CLASS_LABELS, COST_PARTS, STRATEGY_LABELS, fmt_number
 
-st.set_page_config(page_title="Idle-GPU router", layout="wide")
+st.set_page_config(page_title="reGPU", layout="wide")
 
 # --- Colours: one fixed colour for each thing, the same on all screens (checked for colour blindness) ---
 # The page has a light and a dark look. Each look has its own step of the same colours (src/style.py).
@@ -1134,7 +1134,7 @@ def main() -> None:
     results = data["results"]
 
     with st.container(horizontal=True, vertical_alignment="center", key="top"):
-        st.html(style.block(style.title("Idle-GPU router"), wide=False), width="content")
+        st.html(style.block(style.title("reGPU"), wide=False), width="content")
         screen = choose("Screen", SCREENS, "screen")
         st.html(style.block(style.facts(
             f"{DEMO_START:%d} to {DEMO_END - SLOT:%d %b %Y} · {results.get('jobs', len(data['jobs'])):,} jobs · "

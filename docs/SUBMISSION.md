@@ -28,7 +28,7 @@ The organisers ask for this order. They say that it helps the jury to compare th
 
 | Slide | The organisers ask for | What we put on it |
 |---|---|---|
-| 1. Title | Team name, the problem in one sentence, a visual that people remember | Team name. "GPUs sit idle, while new ones are built. We send each compute job to an idle GPU, where and when power is cheap and clean." The two result numbers. |
+| 1. Title | Team name, the problem in one sentence, a visual that people remember | Team name and the name of the project, reGPU. "GPUs sit idle, while new ones are built. We send each compute job to an idle GPU, where and when power is cheap and clean." The two result numbers. |
 | 2. The problem | The need or gap. Why it matters. Why there is no strong solution today. Why the problem is difficult. | A job runs on its owner's cards, at once. Other cards are idle where power is cheaper and cleaner. Making a GPU causes CO2 before its first job. It is difficult because price, carbon, cooling and wear change with the place and the hour, and the newest card is not always the best choice. |
 | 3. The solution | What we built. Where the AI does the work: be specific. The data and the sources. | The router: one cost in EUR for each choice, hard rules, and a scheduler that plans only with what is known. Where the statistics are: the failure curve, fitted to real GPU failures. The data sources. |
 | 4. Demo | The video with the voice, in the slide. Below it, a link to the prototype. | The video. The link to the repository, and the link to the live app if we have one. |
