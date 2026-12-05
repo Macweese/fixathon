@@ -1,0 +1,82 @@
+/* The look of the website. The colours are CSS variables that src/build_site.py writes into the page:
+   the page colours of .streamlit/config.toml and the data colours of src/style.py, for the light and the dark page.
+   The job queue keeps its own look (job_queue.css). */
+
+:root {
+  --st-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --ink: var(--st-text-color);
+  --quiet: color-mix(in srgb, var(--st-text-color) 62%, transparent);
+  --line: var(--st-border-color);
+  --soft: var(--st-secondary-background-color);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 64px; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  margin: 0; background: var(--st-background-color); color: var(--ink);
+  font: 16px/1.55 var(--st-font); -webkit-text-size-adjust: 100%;
+}
+a { color: var(--link); }
+code { font-size: 0.9em; }
+
+/* --- The bar at the top -------------------------------------------------------------------- */
+.top {
+  position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px;
+  padding: 12px max(16px, calc((100% - 82rem) / 2 + 16px));
+  background: color-mix(in srgb, var(--st-background-color) 92%, transparent);
+  border-bottom: 1px solid var(--line); backdrop-filter: blur(8px);
+}
+.logo { font-size: 20px; font-weight: 700; color: var(--ink); text-decoration: none; letter-spacing: -0.01em; }
+.top nav { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 14px; }
+.top nav a { color: var(--quiet); text-decoration: none; }
+.top nav a:hover, .top nav a:focus-visible { color: var(--ink); }
+
+/* --- The parts of the page ----------------------------------------------------------------- */
+main, footer { max-width: 82rem; margin: 0 auto; padding: 0 16px; }
+section { padding: 40px 0 8px; }
+h1 { font-size: clamp(28px, 4vw, 44px); line-height: 1.15; letter-spacing: -0.02em; margin: 24px 0 16px; max-width: 24em; }
+h2 { font-size: 24px; line-height: 1.25; margin: 0 0 12px; }
+p { max-width: 70ch; }
+.lead { font-size: 18px; }
+.quiet { color: var(--quiet); font-size: 14px; }
+.mock { margin: 16px 0 0; padding: 12px 16px; border-radius: 8px; font-weight: 600; color: var(--st-red-text-color);
+        border: 1px solid var(--st-red-text-color); max-width: none; }
+
+/* --- The number tiles: the look of the tiles in the app -------------------------------------- */
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 24px 0 8px; }
+.tile { padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.tile-label, .tile-note { color: var(--quiet); font-size: 13px; }
+.tile-value { font-size: 30px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.2; margin: 2px 0; }
+.tile:nth-child(-n+2) .tile-value { color: var(--st-green-text-color); }
+@media (max-width: 760px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* --- The job queue ------------------------------------------------------------------------- */
+.queue { margin-top: 16px; min-height: 360px; }
+
+/* --- Tables -------------------------------------------------------------------------------- */
+.scroll { overflow-x: auto; margin: 16px 0; }
+table { border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; min-width: 100%; }
+th, td { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+thead th { color: var(--quiet); font-weight: 500; font-size: 13px; }
+tbody th { font-weight: 500; }
+tr.is-ours th, tr.is-ours td { font-weight: 650; background: var(--soft); }
+table.plain th, table.plain td { text-align: left; white-space: normal; }
+.notes p { color: var(--quiet); font-size: 15px; }
+
+/* --- How it works -------------------------------------------------------------------------- */
+.steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 0; list-style: none;
+         counter-reset: step; }
+.steps li { padding: 14px 16px 14px 52px; border: 1px solid var(--line); border-radius: 8px; position: relative;
+            counter-increment: step; }
+.steps li::before { content: counter(step); position: absolute; left: 16px; top: 14px; width: 24px; height: 24px;
+                    border-radius: 50%; background: var(--soft); display: grid; place-items: center;
+                    font-size: 13px; font-weight: 650; }
+.steps b { display: block; }
+@media (max-width: 760px) { .steps { grid-template-columns: 1fr; } }
+
+/* --- Video and footer ---------------------------------------------------------------------- */
+video { display: block; width: 100%; max-width: 960px; aspect-ratio: 16 / 9; border-radius: 8px; border: 1px solid var(--line);
+        background: var(--soft); }
+footer { margin-top: 48px; padding-top: 16px; padding-bottom: 48px; border-top: 1px solid var(--line); color: var(--quiet);
+         font-size: 14px; }

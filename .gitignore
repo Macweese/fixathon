@@ -15,6 +15,9 @@ data/
 # The exception: saved_data/ has a small copy of real data (about 250 kB), so the app starts without downloads.
 !saved_data/*.parquet
 
+# The website that python -m src.build_site makes. The workflow "Website" builds it again on GitHub.
+_site/
+
 # Editor and system files
 .vscode/
 .idea/

@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<!-- The page of the website. src/build_site.py fills in every word that starts with a dollar sign and writes the result to _site/index.html. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>reGPU: send compute jobs to idle GPUs where power is cheap and clean</title>
+  <meta name="description" content="reGPU is a router for flexible compute jobs. It sends each job to an idle GPU at the site and the hour where electricity, carbon and hardware wear cost least.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="preload" href="film.json" as="fetch" crossorigin>
+  <link rel="stylesheet" href="job_queue.css">
+  <link rel="stylesheet" href="site.css">
+  <style>
+$theme_css
+  </style>
+  <script type="application/json" id="site-config">$config</script>
+  <script type="module" src="site.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="logo" href="#">reGPU</a>
+    <nav aria-label="Sections">
+      <a href="#live">Live</a>
+      <a href="#results">Results</a>
+      <a href="#how">How it works</a>
+      <a href="#data">Data</a>
+      <a href="#video">Video</a>
+      <a href="$repo">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    $mock_banner
+
+    <section class="hero">
+      <h1>Send each compute job to an idle GPU, where and when power is cheap and clean.</h1>
+      <p class="lead">
+        reGPU is a router for flexible compute jobs. For each job it looks at every free GPU at every site and every start time.
+        It picks the choice where electricity + carbon price + hardware wear + moving the data cost least, inside the deadline of the job.
+      </p>
+      <div class="tiles">
+        <div class="tile"><div class="tile-label">Cost against the baseline</div><div class="tile-value">$cost_cut</div><div class="tile-note">$cost_note</div></div>
+        <div class="tile"><div class="tile-label">CO2 against the baseline</div><div class="tile-value">$co2_cut</div><div class="tile-note">$co2_note</div></div>
+        <div class="tile"><div class="tile-label">Real jobs</div><div class="tile-value">$jobs</div><div class="tile-note">Alibaba GPU trace, $week</div></div>
+        <div class="tile"><div class="tile-label">GPUs</div><div class="tile-value">$cards</div><div class="tile-note">at $sites sites, an invented fleet</div></div>
+      </div>
+      <p class="quiet">One week of real jobs, prices and grid carbon. The fleet, the deadlines and the cost of a move are our assumptions.</p>
+    </section>
+
+    <section id="live">
+      <h2>The week as a film</h2>
+      <p>
+        The real jobs arrive one after the other. The router plans each job when it arrives.
+        Each site has one row for each of its cards. Change the strategy to compare it with the baseline.
+      </p>
+      <div id="queue" class="queue">
+$queue_html
+      </div>
+      <noscript><p class="quiet">The film needs JavaScript.</p></noscript>
+    </section>
+
+    <section id="results">
+      <h2>The result</h2>
+      <p>Four strategies place the same $jobs jobs on the same $cards GPUs. The carbon price is $carbon_price EUR/t. The change is against the baseline.</p>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Strategy</th>
+              <th scope="col">Cost (EUR)</th><th scope="col">Change</th>
+              <th scope="col">CO2 from electricity (kg)</th><th scope="col">Change</th>
+              <th scope="col">Energy (kWh)</th><th scope="col">Late jobs</th><th scope="col">Moved jobs</th>
+            </tr>
+          </thead>
+          <tbody>
+$result_rows
+          </tbody>
+        </table>
+      </div>
+      <div class="notes">
+$result_notes
+      </div>
+    </section>
+
+    <section id="how">
+      <h2>How it works</h2>
+      <ol class="steps">
+        <li><b>One cost for each choice.</b> Each site, card and start time gets one cost in EUR: electricity + carbon price &times; CO2 + expected hardware wear + the cost of moving the data.</li>
+        <li><b>Hard rules.</b> A job needs enough free cards on one server, with enough memory and the right precision. It must finish before its deadline. If no choice keeps the deadline, the job runs at once on the fastest free card and counts as late.</li>
+        <li><b>Only what is known.</b> When a job arrives, the router knows the published day-ahead prices and the grid carbon of the last day. It does not look into the future.</li>
+        <li><b>Wear from real failures.</b> The wear cost uses a failure curve that we fitted to the lifetimes of real GPU boards (the Titan supercomputer). Heat speeds up aging, and an older card fails more often.</li>
+      </ol>
+    </section>
+
+    <section id="data">
+      <h2>What is real and what is an assumption</h2>
+      <div class="scroll">
+        <table class="plain">
+          <thead><tr><th scope="col">Input</th><th scope="col">Type</th><th scope="col">Source</th></tr></thead>
+          <tbody>
+            <tr><td>Day-ahead prices and generation, 15 minutes, 8 zones</td><td>Real data</td><td>ENTSO-E Transparency Platform, read with the Rebase Grid API</td></tr>
+            <tr><td>Carbon intensity</td><td>Calculated from real data</td><td>Generation &times; emission factors. Imports are not counted.</td></tr>
+            <tr><td>Outside temperature</td><td>Real data</td><td>Open-Meteo</td></tr>
+            <tr><td>Job sizes, lengths and arrival times</td><td>Real data</td><td>Alibaba GPU cluster trace 2020 (CC BY 4.0), one week, $jobs jobs</td></tr>
+            <tr><td>GPU power, memory and speed</td><td>Published values</td><td>Epoch AI hardware table</td></tr>
+            <tr><td>Carbon price</td><td>Real data</td><td>EU ETS allowance price: $carbon_price EUR/t</td></tr>
+            <tr><td>Shape of the failure curve</td><td>Fitted to real data</td><td>Titan GPU lifetimes, Oak Ridge National Laboratory</td></tr>
+            <tr><td>Number of GPUs of each type in a real cluster</td><td>Real data</td><td>Machine table of the Alibaba trace: $real_gpus GPUs</td></tr>
+            <tr><td>The fleet: sites, servers, cards and their ages</td><td>Assumption</td><td>$sites equal sites. The mix of cards follows the real cluster.</td></tr>
+            <tr><td>Class, deadline and home site of each job</td><td>Assumption</td><td>Our rules. The trace does not have them.</td></tr>
+            <tr><td>Cooling (PUE), grid fees, idle power</td><td>Assumption</td><td>The same defaults for every site</td></tr>
+            <tr><td>Cost of a restart, a start and a move</td><td>Assumption</td><td>Placeholders with no source</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="video">
+      <h2>Demo video</h2>
+      $video
+      <p class="quiet">A draft of the demo. A program did the clicks in the app and a computer voice says the text.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>reGPU: a 24-hour hackathon project by three first-year computer science students. Track 2A (ABB, Reinvent Industrial Processes).</p>
+    <p>The numbers on this page come from <code>saved_data/results.json</code>, made at $made_at. Code, data notes and the app: <a href="$repo">$repo</a>.</p>
+  </footer>
+</body>
+</html>
