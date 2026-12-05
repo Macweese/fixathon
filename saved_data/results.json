@@ -1,0 +1,466 @@
+{
+ "jobs": 9046,
+ "cards": 136,
+ "jobs_are_mock": false,
+ "slots_are_mock": false,
+ "params": {
+  "carbon_price_eur_t": 84.12,
+  "activation_energy_ev": 0.7,
+  "theta_ref_c": 70.0,
+  "replace_failed": 1.0,
+  "weibull_beta": null,
+  "weibull_eta_flh": null,
+  "restart_eur": 5.0,
+  "cycle_eur": 0.002,
+  "move_eur": 0.02,
+  "move_delay_h": 0.5,
+  "runtime_buffer": 1.5
+ },
+ "weibull_eta_flh": 69291.6,
+ "weibull_beta": 3.918,
+ "summary": {
+  "ours": {
+   "jobs": 9046,
+   "total_eur": 1412.4527945369487,
+   "elec_eur": 1204.7846980090358,
+   "carbon_eur": 72.6056113146314,
+   "wear_eur": 65.28248521328142,
+   "move_eur": 69.78,
+   "co2_kg": 863.1194878106443,
+   "energy_kwh": 6764.914300184233,
+   "fallbacks": 273,
+   "moved": 3489,
+   "not_placed": 0
+  },
+  "operational": {
+   "jobs": 9046,
+   "total_eur": 1748.4693840749703,
+   "elec_eur": 1585.6867410704106,
+   "carbon_eur": 108.97835957060127,
+   "wear_eur": 53.804283433958574,
+   "move_eur": 0.0,
+   "co2_kg": 1295.510693896829,
+   "energy_kwh": 7008.094329652084,
+   "fallbacks": 1568,
+   "moved": 0,
+   "not_placed": 0
+  },
+  "price_only": {
+   "jobs": 9046,
+   "total_eur": 1491.954738918232,
+   "elec_eur": 1216.682535471586,
+   "carbon_eur": 73.34208489774751,
+   "wear_eur": 66.51011854889812,
+   "move_eur": 135.42000000000002,
+   "co2_kg": 871.8745232732704,
+   "energy_kwh": 6789.7084161675775,
+   "fallbacks": 268,
+   "moved": 6771,
+   "not_placed": 0
+  },
+  "carbon_only": {
+   "jobs": 9046,
+   "total_eur": 1755.0947897731328,
+   "elec_eur": 1474.9410998083079,
+   "carbon_eur": 64.97807900943005,
+   "wear_eur": 78.89561095539482,
+   "move_eur": 136.28,
+   "co2_kg": 772.4450666836668,
+   "energy_kwh": 7790.253880003619,
+   "fallbacks": 325,
+   "moved": 6814,
+   "not_placed": 0
+  }
+ },
+ "ours_with_hindsight": {
+  "jobs": 9046.0,
+  "total_eur": 1357.0850032667533,
+  "elec_eur": 1154.2633723985605,
+  "carbon_eur": 71.07691137553564,
+  "wear_eur": 65.12471949265726,
+  "move_eur": 66.62,
+  "co2_kg": 844.9466402227251,
+  "energy_kwh": 6811.2385133107355,
+  "fallbacks": 271.0,
+  "moved": 3331.0,
+  "not_placed": 0.0
+ },
+ "capacity": {
+  "gpus_alone": 927,
+  "gpus_alone_shifting": 470,
+  "gpus_pooled": 135,
+  "gpus_not_bought": 792,
+  "gpus_not_bought_pooling_only": 335,
+  "embodied_kg_avoided": 129888.0,
+  "embodied_kg_avoided_pooling_only": 54940.0,
+  "gpus_alone_by_site": {
+   "lulea-dc": 33,
+   "sundsvall-dc": 33,
+   "stockholm-uni": 137,
+   "malmo-dc": 156,
+   "oslo-rigs": 7,
+   "helsinki-dc": 208,
+   "frankfurt-dc": 280,
+   "warsaw-rigs": 73
+  },
+  "gpus_alone_shifting_by_site": {
+   "lulea-dc": 15,
+   "sundsvall-dc": 8,
+   "stockholm-uni": 19,
+   "malmo-dc": 82,
+   "oslo-rigs": 3,
+   "helsinki-dc": 61,
+   "frankfurt-dc": 260,
+   "warsaw-rigs": 22
+  }
+ },
+ "busy_share": {
+  "ours": 0.497566211106166,
+  "operational": 0.48000554873901263,
+  "price_only": 0.49935283282545856,
+  "carbon_only": 0.5924815446866657
+ },
+ "work_h100_gpu_hours_by_card_type": {
+  "RTX4090": {
+   "ours": 132.58701825,
+   "operational": 419.72679394444447,
+   "price_only": 128.70259177777777,
+   "carbon_only": 117.21618738888888
+  },
+  "H100": {
+   "ours": 3685.8200859444446,
+   "operational": 4181.023588138889,
+   "price_only": 3663.8443935833334,
+   "carbon_only": 3170.3572986944446
+  },
+  "A100": {
+   "ours": 1482.40351075,
+   "operational": 1142.6162269722222,
+   "price_only": 1441.4973671666667,
+   "carbon_only": 1631.560869388889
+  },
+  "RTX3090": {
+   "ours": 38.490003,
+   "operational": 180.59741794444443,
+   "price_only": 33.203588527777775,
+   "carbon_only": 282.0824734722222
+  },
+  "V100": {
+   "ours": 1044.248227638889,
+   "operational": 459.58481858333334,
+   "price_only": 1116.3009045277777,
+   "carbon_only": 1182.332016638889
+  }
+ },
+ "carbon_price_steps": [
+  {
+   "factor": 1,
+   "carbon_price_eur_t": 84.12,
+   "summary": {
+    "ours": {
+     "jobs": 9046,
+     "total_eur": 1412.4527945369487,
+     "elec_eur": 1204.7846980090358,
+     "carbon_eur": 72.6056113146314,
+     "wear_eur": 65.28248521328142,
+     "move_eur": 69.78,
+     "co2_kg": 863.1194878106443,
+     "energy_kwh": 6764.914300184233,
+     "fallbacks": 273,
+     "moved": 3489,
+     "not_placed": 0
+    },
+    "operational": {
+     "jobs": 9046,
+     "total_eur": 1748.4693840749703,
+     "elec_eur": 1585.6867410704106,
+     "carbon_eur": 108.97835957060127,
+     "wear_eur": 53.804283433958574,
+     "move_eur": 0.0,
+     "co2_kg": 1295.510693896829,
+     "energy_kwh": 7008.094329652084,
+     "fallbacks": 1568,
+     "moved": 0,
+     "not_placed": 0
+    },
+    "price_only": {
+     "jobs": 9046,
+     "total_eur": 1491.954738918232,
+     "elec_eur": 1216.682535471586,
+     "carbon_eur": 73.34208489774751,
+     "wear_eur": 66.51011854889812,
+     "move_eur": 135.42000000000002,
+     "co2_kg": 871.8745232732704,
+     "energy_kwh": 6789.7084161675775,
+     "fallbacks": 268,
+     "moved": 6771,
+     "not_placed": 0
+    },
+    "carbon_only": {
+     "jobs": 9046,
+     "total_eur": 1755.0947897731328,
+     "elec_eur": 1474.9410998083079,
+     "carbon_eur": 64.97807900943005,
+     "wear_eur": 78.89561095539482,
+     "move_eur": 136.28,
+     "co2_kg": 772.4450666836668,
+     "energy_kwh": 7790.253880003619,
+     "fallbacks": 325,
+     "moved": 6814,
+     "not_placed": 0
+    }
+   }
+  },
+  {
+   "factor": 2,
+   "carbon_price_eur_t": 168.24,
+   "summary": {
+    "ours": {
+     "jobs": 9046,
+     "total_eur": 1483.037790949133,
+     "elec_eur": 1203.8596287463179,
+     "carbon_eur": 141.53113650353689,
+     "wear_eur": 66.22702569927831,
+     "move_eur": 71.42,
+     "co2_kg": 841.2454618612511,
+     "energy_kwh": 6793.501638651724,
+     "fallbacks": 282,
+     "moved": 3571,
+     "not_placed": 0
+    },
+    "operational": {
+     "jobs": 9046,
+     "total_eur": 1857.5716915451235,
+     "elec_eur": 1585.6867410704106,
+     "carbon_eur": 217.95671914120254,
+     "wear_eur": 53.92823133351045,
+     "move_eur": 0.0,
+     "co2_kg": 1295.510693896829,
+     "energy_kwh": 7008.094329652084,
+     "fallbacks": 1568,
+     "moved": 0,
+     "not_placed": 0
+    },
+    "price_only": {
+     "jobs": 9046,
+     "total_eur": 1565.4807646834074,
+     "elec_eur": 1216.682535471586,
+     "carbon_eur": 146.68416979549502,
+     "wear_eur": 66.69405941632617,
+     "move_eur": 135.42000000000002,
+     "co2_kg": 871.8745232732704,
+     "energy_kwh": 6789.7084161675775,
+     "fallbacks": 268,
+     "moved": 6771,
+     "not_placed": 0
+    },
+    "carbon_only": {
+     "jobs": 9046,
+     "total_eur": 1820.3112071885676,
+     "elec_eur": 1474.9410998083079,
+     "carbon_eur": 129.9561580188601,
+     "wear_eur": 79.13394936139952,
+     "move_eur": 136.28,
+     "co2_kg": 772.4450666836668,
+     "energy_kwh": 7790.253880003619,
+     "fallbacks": 325,
+     "moved": 6814,
+     "not_placed": 0
+    }
+   }
+  },
+  {
+   "factor": 4,
+   "carbon_price_eur_t": 336.48,
+   "summary": {
+    "ours": {
+     "jobs": 9046,
+     "total_eur": 1621.219710883565,
+     "elec_eur": 1204.5339833899875,
+     "carbon_eur": 274.65312498650883,
+     "wear_eur": 67.39260250706872,
+     "move_eur": 74.64,
+     "co2_kg": 816.2539377868189,
+     "energy_kwh": 6801.598559462545,
+     "fallbacks": 287,
+     "moved": 3732,
+     "not_placed": 0
+    },
+    "operational": {
+     "jobs": 9046,
+     "total_eur": 2075.77630648543,
+     "elec_eur": 1585.6867410704106,
+     "carbon_eur": 435.9134382824051,
+     "wear_eur": 54.176127132614205,
+     "move_eur": 0.0,
+     "co2_kg": 1295.510693896829,
+     "energy_kwh": 7008.094329652084,
+     "fallbacks": 1568,
+     "moved": 0,
+     "not_placed": 0
+    },
+    "price_only": {
+     "jobs": 9046,
+     "total_eur": 1712.5328162137585,
+     "elec_eur": 1216.682535471586,
+     "carbon_eur": 293.36833959099005,
+     "wear_eur": 67.06194115118227,
+     "move_eur": 135.42000000000002,
+     "co2_kg": 871.8745232732704,
+     "energy_kwh": 6789.7084161675775,
+     "fallbacks": 268,
+     "moved": 6771,
+     "not_placed": 0
+    },
+    "carbon_only": {
+     "jobs": 9046,
+     "total_eur": 1950.744042019437,
+     "elec_eur": 1474.9410998083079,
+     "carbon_eur": 259.9123160377202,
+     "wear_eur": 79.61062617340892,
+     "move_eur": 136.28,
+     "co2_kg": 772.4450666836668,
+     "energy_kwh": 7790.253880003619,
+     "fallbacks": 325,
+     "moved": 6814,
+     "not_placed": 0
+    }
+   }
+  }
+ ],
+ "wear_steps": [
+  {
+   "name": "Titan fit (default)",
+   "weibull_eta_flh": 69291.6,
+   "summary": {
+    "ours": {
+     "jobs": 9046,
+     "total_eur": 1412.4527945369487,
+     "elec_eur": 1204.7846980090358,
+     "carbon_eur": 72.6056113146314,
+     "wear_eur": 65.28248521328142,
+     "move_eur": 69.78,
+     "co2_kg": 863.1194878106443,
+     "energy_kwh": 6764.914300184233,
+     "fallbacks": 273,
+     "moved": 3489,
+     "not_placed": 0
+    },
+    "operational": {
+     "jobs": 9046,
+     "total_eur": 1748.4693840749703,
+     "elec_eur": 1585.6867410704106,
+     "carbon_eur": 108.97835957060127,
+     "wear_eur": 53.804283433958574,
+     "move_eur": 0.0,
+     "co2_kg": 1295.510693896829,
+     "energy_kwh": 7008.094329652084,
+     "fallbacks": 1568,
+     "moved": 0,
+     "not_placed": 0
+    },
+    "price_only": {
+     "jobs": 9046,
+     "total_eur": 1491.954738918232,
+     "elec_eur": 1216.682535471586,
+     "carbon_eur": 73.34208489774751,
+     "wear_eur": 66.51011854889812,
+     "move_eur": 135.42000000000002,
+     "co2_kg": 871.8745232732704,
+     "energy_kwh": 6789.7084161675775,
+     "fallbacks": 268,
+     "moved": 6771,
+     "not_placed": 0
+    },
+    "carbon_only": {
+     "jobs": 9046,
+     "total_eur": 1755.0947897731328,
+     "elec_eur": 1474.9410998083079,
+     "carbon_eur": 64.97807900943005,
+     "wear_eur": 78.89561095539482,
+     "move_eur": 136.28,
+     "co2_kg": 772.4450666836668,
+     "energy_kwh": 7790.253880003619,
+     "fallbacks": 325,
+     "moved": 6814,
+     "not_placed": 0
+    }
+   }
+  },
+  {
+   "name": "harsher: 1e-6 failures per hour at 10,000 hours",
+   "weibull_eta_flh": 45902.22091075528,
+   "summary": {
+    "ours": {
+     "jobs": 9046,
+     "total_eur": 1584.6316148395395,
+     "elec_eur": 1215.637752895814,
+     "carbon_eur": 75.82861670258798,
+     "wear_eur": 222.90524524113746,
+     "move_eur": 70.26,
+     "co2_kg": 901.4338647478361,
+     "energy_kwh": 6577.025253238444,
+     "fallbacks": 260,
+     "moved": 3513,
+     "not_placed": 0
+    },
+    "operational": {
+     "jobs": 9046,
+     "total_eur": 1892.0403597358018,
+     "elec_eur": 1585.6867410704106,
+     "carbon_eur": 108.97835957060127,
+     "wear_eur": 197.37525909478998,
+     "move_eur": 0.0,
+     "co2_kg": 1295.510693896829,
+     "energy_kwh": 7008.094329652084,
+     "fallbacks": 1568,
+     "moved": 0,
+     "not_placed": 0
+    },
+    "price_only": {
+     "jobs": 9046,
+     "total_eur": 1686.6058743624878,
+     "elec_eur": 1216.682535471586,
+     "carbon_eur": 73.34208489774751,
+     "wear_eur": 261.1612539931541,
+     "move_eur": 135.42000000000002,
+     "co2_kg": 871.8745232732704,
+     "energy_kwh": 6789.7084161675775,
+     "fallbacks": 268,
+     "moved": 6771,
+     "not_placed": 0
+    },
+    "carbon_only": {
+     "jobs": 9046,
+     "total_eur": 1999.538239173701,
+     "elec_eur": 1474.9410998083079,
+     "carbon_eur": 64.97807900943005,
+     "wear_eur": 323.33906035596294,
+     "move_eur": 136.28,
+     "co2_kg": 772.4450666836668,
+     "energy_kwh": 7790.253880003619,
+     "fallbacks": 325,
+     "moved": 6814,
+     "not_placed": 0
+    }
+   }
+  }
+ ],
+ "work_share_of_fleet_capacity": 0.6242822638246177,
+ "work_share_of_site_capacity": {
+  "frankfurt-dc": 0.6242829719225365,
+  "helsinki-dc": 0.6242839602014819,
+  "lulea-dc": 0.624281944770532,
+  "malmo-dc": 0.6242825867538856,
+  "oslo-rigs": 0.6242651745770577,
+  "stockholm-uni": 0.6242805899254484,
+  "sundsvall-dc": 0.6242836484694025,
+  "warsaw-rigs": 0.6242813027183497
+ },
+ "carbon_price": {
+  "eur_t": 84.12,
+  "date": "2026-12-05",
+  "is_fallback": false
+ },
+ "made_at": "2026-12-05T03:00:02+00:00"
+}
