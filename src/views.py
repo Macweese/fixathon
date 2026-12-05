@@ -107,6 +107,147 @@ def honest_notes(table: pd.DataFrame, ours: str = "ours") -> list[str]:
     return notes
 
 
+# --- Savings screen: sentences and small tables built from the numbers ---------------------------
+def pct_change(new, base):
+    """Change of `new` against `base` in percent: -20 means 20 % less. Works on numbers and columns."""
+    return (new / base - 1) * 100
+
+
+def describe_change(what: str, change_pct: float) -> str:
+    """Choose the words from the number: 'cuts the cost by 12.3 %', or 'changes the CO2 by only -0.4 %'."""
+    if change_pct <= -1:
+        return f"cuts {what} by {-change_pct:.1f} %"
+    if change_pct >= 1:
+        return f"raises {what} by {change_pct:.1f} %"
+    return f"changes {what} by only {change_pct:+.1f} %"
+
+
+def change_range(what: str, changes_pct: list) -> str:
+    """Say how `what` changes over some runs: 'the cost falls by 17.0 to 21.0 %'."""
+    low, high = min(changes_pct), max(changes_pct)
+    if high < 0:  # it falls in every run
+        return f"{what} falls by {-high:.1f} to {-low:.1f} %"
+    if low > 0:   # it rises in every run
+        return f"{what} rises by {low:.1f} to {high:.1f} %"
+    return f"{what} changes by {low:+.1f} to {high:+.1f} %"
+
+
+def _both(steps: list) -> list:
+    """Keep the steps that have a summary for our router and for the baseline."""
+    return [step for step in steps or [] if {"ours", "operational"} <= set(step.get("summary", {}))]
+
+
+def waiting_sentence(waiting: dict) -> str | None:
+    """Say how long jobs wait with our router and in the baseline. `waiting` is results["waiting"]."""
+    if not waiting or not {"ours", "operational"} <= set(waiting):
+        return None
+    ours, base = waiting["ours"], waiting["operational"]
+    start = "The price of the saving is waiting. " if ours["median_flexible_h"] > base["median_flexible_h"] else ""
+    return (f"{start}With our router a job that can wait starts a median of {ours['median_flexible_h']:.1f} hours "
+            f"after it arrives (baseline: {base['median_flexible_h']:.1f} hours). "
+            f"{ours['share_over_12h'] * 100:.0f} % of all jobs start more than 12 hours after they arrive "
+            f"(baseline: {base['share_over_12h'] * 100:.0f} %). Every job that is not counted as late starts in time for our deadline rule.")
+
+
+def seed_sentence(seed_steps: list) -> str | None:
+    """Say how the saving moves over the random draws of the job classes. `seed_steps` is results["seed_steps"]."""
+    steps = _both(seed_steps)
+    if not steps:
+        return None
+    cost = [pct_change(s["summary"]["ours"]["total_eur"], s["summary"]["operational"]["total_eur"]) for s in steps]
+    co2 = [pct_change(s["summary"]["ours"]["co2_kg"], s["summary"]["operational"]["co2_kg"]) for s in steps]
+    return (f"The job classes are drawn at random. Over {len(steps)} draws {change_range('the cost', cost)} "
+            f"and {change_range('the CO2', co2)}. This page shows draw {steps[0].get('seed', 0)}.")
+
+
+def late_jobs_sentence(seed_steps: list) -> str | None:
+    """Say how the number of late jobs moves over the random draws."""
+    steps = _both(seed_steps)
+    if not steps:
+        return None
+    ours = [s["summary"]["ours"]["fallbacks"] for s in steps]
+    base = [s["summary"]["operational"]["fallbacks"] for s in steps]
+    return (f"Over {len(steps)} draws our router is late for {min(ours):,.0f} to {max(ours):,.0f} jobs "
+            f"and the baseline for {min(base):,.0f} to {max(base):,.0f} jobs.")
+
+
+def hindsight_sentence(ours_eur: float, hindsight_eur: float) -> str:
+    """Compare our cost with the cost of the same scheduler if it knew every price of the week."""
+    change = pct_change(hindsight_eur, ours_eur)
+    word = "less" if change <= 0 else "more"
+    return (f"The same scheduler with perfect knowledge of the week would pay {fmt_eur(hindsight_eur)} "
+            f"({abs(change):.1f} % {word}).")
+
+
+OURS_ROW = "Our router: move and wait"
+
+
+def lever_table(summary: dict, levers: list) -> pd.DataFrame | None:
+    """Return the table 'what each part of the router does': baseline, one row for each lever, our router.
+
+    `summary` is results["summary"], `levers` is results["levers"] (our router with one lever turned off).
+    Columns: total_eur, eur_change_pct, co2_kg, co2_change_pct, fallbacks. The changes are against the baseline.
+    """
+    if not levers or not {"ours", "operational"} <= set(summary):
+        return None
+    rows = {"Baseline": summary["operational"]}
+    for lever in levers:
+        rows[lever.get("name", lever.get("key", "One lever"))] = lever["summary"]
+    rows[OURS_ROW] = summary["ours"]
+    table = pd.DataFrame.from_dict(rows, orient="index")[["total_eur", "co2_kg", "fallbacks"]]
+    table["eur_change_pct"] = pct_change(table["total_eur"], table["total_eur"].iloc[0])
+    table["co2_change_pct"] = pct_change(table["co2_kg"], table["co2_kg"].iloc[0])
+    return table[["total_eur", "eur_change_pct", "co2_kg", "co2_change_pct", "fallbacks"]]
+
+
+def lever_sentence(table: pd.DataFrame) -> str:
+    """Say what each lever does alone and which row is best. Every word is chosen from the numbers."""
+    parts = [f"{name}: this {describe_change('the cost', row['eur_change_pct'])} "
+             f"and {describe_change('the CO2', row['co2_change_pct'])}."
+             for name, row in table.iloc[1:-1].iterrows()]
+    cheapest, cleanest = table["total_eur"].idxmin(), table["co2_kg"].idxmin()
+    if cheapest == OURS_ROW and cleanest == OURS_ROW:
+        parts.append("The saving needs both: the full router has the lowest cost and the lowest CO2 of these rows.")
+    else:
+        parts.append(f"The lowest cost is in the row '{cheapest}'. The lowest CO2 is in the row '{cleanest}'.")
+    return " ".join(parts)
+
+
+def move_cost_table(move_cost_steps: list) -> pd.DataFrame | None:
+    """Return one row for each assumed cost of moving a job. `move_cost_steps` is results["move_cost_steps"].
+
+    Columns: move_eur, ours_eur, base_eur, eur_change_pct, co2_change_pct, moved. Sorted by move_eur.
+    """
+    rows = []
+    for step in _both(move_cost_steps):
+        ours, base = step["summary"]["ours"], step["summary"]["operational"]
+        rows.append({"move_eur": step["move_eur"], "ours_eur": ours["total_eur"], "base_eur": base["total_eur"],
+                     "eur_change_pct": pct_change(ours["total_eur"], base["total_eur"]),
+                     "co2_change_pct": pct_change(ours["co2_kg"], base["co2_kg"]), "moved": ours.get("moved")})
+    if not rows:
+        return None
+    return pd.DataFrame(rows).sort_values("move_eur").reset_index(drop=True)
+
+
+def move_cost_sentence(table: pd.DataFrame, placeholder_eur: float) -> str:
+    """Say if the savings hold when a move costs more. The break-even comes from the table, not from us."""
+    text = f"The cost of moving a job ({placeholder_eur:g} EUR) is a placeholder. We have no source for it."
+    co2 = table["co2_change_pct"]
+    if (co2 < 0).all():
+        text += f" The CO2 saving is robust: {-co2.max():.1f} to {-co2.min():.1f} % less in every row."
+    else:
+        text += f" The CO2 saving is gone when a move costs {table.loc[co2 >= 0, 'move_eur'].iloc[0]:.2f} EUR."
+    dearer = table.index[table["ours_eur"] >= table["base_eur"]]
+    if len(dearer) == 0:
+        text += f" The cost saving stays in every row, up to {table['move_eur'].max():.2f} EUR for each move."
+    elif dearer[0] == 0:
+        text += f" There is no cost saving, even when a move costs {table.at[0, 'move_eur']:.2f} EUR."
+    else:
+        text += (f" The cost saving is not: it is gone when a move costs about "
+                 f"{table.at[dearer[0] - 1, 'move_eur']:.2f} to {table.at[dearer[0], 'move_eur']:.2f} EUR.")
+    return text
+
+
 def cost_parts_long(table: pd.DataFrame) -> pd.DataFrame:
     """Return one row for each strategy and cost part: strategy, part, eur. For a stacked bar chart."""
     long = table[list(COST_PARTS)].rename_axis("strategy").reset_index().melt("strategy", var_name="part", value_name="eur")

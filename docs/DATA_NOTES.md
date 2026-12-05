@@ -3,6 +3,79 @@
 What we checked about the data, and what you must know before you use it.
 Checked on 2026-12-04 with real requests.
 
+## The data of the router (new design)
+
+Checked on 2026-12-05. The sections after this one are from the first design. They are still true for the hourly grid table and the forecast.
+
+### The slot table
+
+Make it with:
+
+```bash
+python -m src.build_grid --slots
+```
+
+- One row for each 15-minute slot and zone: 30 days (4 November to 3 December 2026) x 96 slots x 8 zones = 23,040 rows.
+- The zones: `SE-SE1` (Lulea), `SE-SE2` (Sundsvall), `SE-SE3` (Stockholm), `SE-SE4` (Malmo), `NO-NO1` (Oslo), `FI` (Helsinki), `DE-LU` (Frankfurt), `PL` (Warsaw).
+- The price has 15-minute values at the source. The carbon intensity and the temperature are hourly. We repeat them over the four slots of the hour.
+- Gaps at the source are filled, and the row gets `filled = True`. A gap of up to 3 hours is filled from the values next to it. A longer gap gets the value of the same time one day earlier.
+- Filled rows: the `DE-LU` price for 96 slots (20 November 23:00 to 21 November 22:45 UTC), and the `SE-SE4` carbon intensity for 24 slots. The demo week (23 to 29 November) has no filled row.
+
+Mean values in the demo week:
+
+| Zone | Price (EUR/MWh) | Carbon (g CO2e/kWh) | Temperature (C) |
+|---|---|---|---|
+| `SE-SE1` | 95 | 23 | -7.5 |
+| `SE-SE2` | 94 | 25 | -6.8 |
+| `SE-SE3` | 196 | 46 | -0.7 |
+| `SE-SE4` | 241 | 117 | 0.9 |
+| `NO-NO1` | 231 | 27 | -3.0 |
+| `FI` | 124 | 87 | -0.7 |
+| `DE-LU` | 245 | 387 | -0.9 |
+| `PL` | 242 | 590 | -0.8 |
+
+Things to know:
+
+1. **The week was cold and the prices were high.** The 30-day mean of `SE-SE1` is 50 EUR/MWh. On 26 November it was above 300 EUR/MWh for some hours. These are the values of the source. We did not check them against a second source.
+2. **`SE-SE4` is not as clean as the other Swedish zones in our numbers** (117 against 23 to 46). The reason that we found is the fuel type `other`, which we count with 258 g/kWh (the life-cycle value of Electricity Maps for Sweden). DESIGN.md names 17.4 for `SE-SE4`. We think that value counts direct emissions only. Do not say "all Nordic zones are clean" without this note.
+3. **The prices in DESIGN.md are from another week** (week 13 of 2026). Use the numbers of this page in the pitch.
+4. The Rebase API answers have a text field that asks the reader to sign up for a key. We did not sign up. The data works without a key at 20 requests per minute.
+
+### The jobs
+
+Make them with `python -m src.jobs`. The first run downloads about 500 MB.
+
+- Source: Alibaba cluster trace `cluster-trace-gpu-v2020` (https://github.com/alibaba/clusterdata). The licence in its folder is Creative Commons Attribution 4.0. The paper: Weng and others, "MLaaS in the Wild", NSDI 2022.
+- The trace has 1,055,501 jobs. 1,017,904 asked for a GPU.
+- We keep a job if it ended normally, ran for 15 minutes to 24 hours, asked for at most 8 GPUs, and names one known GPU type (T4, P100, V100 or V100M32). 85,099 jobs are left. The largest group that we drop is the GPU type `MISC` (old cards with no known speed).
+- We take one week of the trace, Monday to Sunday: 9,046 jobs of 306 users. The weekday and the time of day are real in Shanghai time. We keep the clock time and read it as UTC. The dates of the trace are fake, so we move the week to 23 to 29 November 2026.
+- Real: the number of GPUs, the runtime, the arrival time, the user, the GPU type. Derived with our rule: the GPU memory (the trace has a sensor value for each instance, not for each card). A share of a GPU is rounded up to a whole GPU. This adds 4 % GPU hours.
+- Assumed: the class of a job (40 % training, 20 % fine-tuning, 30 % batch inference, 10 % online inference, drawn with a fixed seed), the number format, the deadline, the home site, and which users must stay at home (10 %).
+- The work of a job is its real runtime x the speed of its real card for its assumed class. The week is 6,384 H100 GPU-hours. If every job were training it would be 4,301, and if every job were inference 9,597.
+- 7,472 of the 9,046 jobs ran on T4 or P100 cards. The fleet has no such cards. Every fleet card is faster, so these jobs are short on the fleet.
+- No job needs the number format `bf16`, so that rule never decides a placement.
+
+### The GPU cards and the fleet
+
+Make the tables with `python -m src.fleet`.
+
+- `config/gpu_specs.csv`: power limit (TDP), memory, speed. Source: the Epoch AI hardware table (https://epoch.ai/data/ml_hardware.csv). Training speed = FLOP/s of the card / FLOP/s of the H100. Inference speed follows the memory bandwidth.
+- Assumed for every card type: a busy card draws its TDP, and an idle card draws 10 % of it.
+- CO2 of making a card: real only for the H100 (NVIDIA: 1,312 kg CO2e for a board with 8 GPUs, so 164 kg for each GPU). The values for the other cards are estimates. DESIGN.md links a paper for them (arXiv 2605.14624). The table is only in version 1 of that paper. The link opens a later version.
+- `config/fleet.csv` and `config/router_sites.csv` are invented: 136 cards at 8 sites. The value of a card is a rule (a new price that halves with age), not a market price.
+- With the Epoch speeds, an A100 must be in a zone that is about 49 % cheaper than the zone of an H100 to win on electricity for training. For a V100 or an RTX 3090 it is about 75 %. DESIGN.md says 35 %, 64 % and 66 %: those numbers used placeholder speeds.
+
+### The carbon price
+
+- `python -m src.carbon_price` reads the price of an EU allowance from the demo endpoint of OilPriceAPI (code `EU_CARBON_EUR`). It needs no key. It allows 25 requests each day, so we save one answer for each day in `data/cache/`.
+- On 2026-12-05 it gave 84.12 EUR/t. If the request fails, the code uses 82.16 EUR/t (19 November 2026) and marks it as a fallback. The app shows which one it used.
+
+### The failure curve
+
+- `python -m src.wear_cost` fits a Weibull curve to the Titan failure table (`config/wear_table.csv`): shape 3.918, scale 7.91 years.
+- The fit is rough. For each level of the cabinet alone, the shape is 4.6 to 5.8. The table ends at an age of 6 years.
+- The Titan boards had a defect, so this is a bad case. And the Titan age is time in the machine, while we use the curve with full-load hours. We assume that Titan ran at full load.
+
 ## Rebase Grid API (task Q4)
 
 - Documentation: https://grid.rebase.energy/docs/v1

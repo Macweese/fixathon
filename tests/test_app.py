@@ -20,6 +20,16 @@ def run_app() -> AppTest:
     return AppTest.from_file(APP, default_timeout=180).run()
 
 
+def find_table(tab, column: str) -> pd.DataFrame:
+    """Return the first table of a tab that has this column."""
+    return next(frame.value for frame in tab.dataframe if column in frame.value.columns)
+
+
+def tab_text(tab) -> str:
+    """Return the normal text and the small text of a tab as one string."""
+    return " ".join(block.value for block in list(tab.markdown) + list(tab.caption))
+
+
 def shown_number(text: str) -> tuple[float, float]:
     """Return (the number at the start of a text like '1,421 EUR', the largest error that its rounding allows)."""
     number = text.split()[0].replace(",", "")
@@ -87,11 +97,12 @@ def test_headline_also_says_the_larger_capacity_number(page, results):
     assert (f"Both sides may wait. Against owners that run every job at once the number is {capacity['gpus_not_bought']:,} "
             f"({views.fmt_number(capacity['embodied_kg_avoided'], 'kg CO2e')}).") in text
     section = " ".join(block.value for block in page.tabs[0].markdown)
-    assert "Read these numbers as an illustration, not as a forecast." in section
+    assert "read these numbers as an illustration, not as a forecast." in section
+    assert f"the sum of {len(capacity['gpus_alone_by_site'])} peaks at different times" in section
 
 
 def test_strategy_table_equals_results_json(page, results):
-    table = page.tabs[0].dataframe[0].value
+    table = find_table(page.tabs[0], "Electricity (EUR)")
     assert table.index.tolist() == [views.STRATEGY_LABELS[s] for s in src.contracts.STRATEGIES]
     for strategy, row in results["summary"].items():
         label = views.STRATEGY_LABELS[strategy]
@@ -101,10 +112,50 @@ def test_strategy_table_equals_results_json(page, results):
         assert table.at[label, "Missed deadline rule (jobs)"] == row["fallbacks"]
 
 
-def test_upper_bound_with_hindsight_is_shown(page, results):
-    text = " ".join(block.value for block in page.tabs[0].markdown)
-    assert "Upper bound (perfect hindsight)" in text
+def test_hindsight_is_shown_without_calling_it_a_bound(page, results):
+    text = tab_text(page.tabs[0])
+    assert views.hindsight_sentence(results["summary"]["ours"]["total_eur"], results["ours_with_hindsight"]["total_eur"]) in text
     assert views.fmt_eur(results["ours_with_hindsight"]["total_eur"]) in text
+    assert "pper bound" not in text
+    assert "at most" not in text
+
+
+def test_small_text_under_the_tiles_is_right_about_the_cost(page, results):
+    text = tab_text(page.tabs[0])
+    assert "not inside it" not in text  # the total cost DOES include the carbon price of the CO2
+    assert f"({views.fmt_eur(results['summary']['ours']['carbon_eur'])} of our cost)" in text
+    assert "Counted for the jobs that arrive in the week. Some of them run in the days after it." in text
+    assert "It then takes the placement that finishes first." in text
+    assert "first come, first served" in text
+    assert "fastest free cards" not in text
+    assert "In this run it misses the deadline rule" in text
+
+
+def test_new_result_keys_are_shown_when_the_file_has_them(page, results):
+    """The keys waiting, seed_steps, levers and move_cost_steps come with the newest scheduler run."""
+    keys = [key for key in ("waiting", "seed_steps", "levers", "move_cost_steps") if key in results]
+    if not keys:
+        pytest.skip("results.json is from a run without the new keys.")
+    text = tab_text(page.tabs[0])
+    titles = [block.value for block in page.tabs[0].subheader]
+    if "waiting" in keys:
+        assert views.waiting_sentence(results["waiting"]) in text
+    if "seed_steps" in keys:
+        assert views.seed_sentence(results["seed_steps"]) in text
+        assert views.late_jobs_sentence(results["seed_steps"]) in text
+    if "levers" in keys:
+        assert "What each part of the router does" in titles
+        table = find_table(page.tabs[0], "Cost against the baseline (%)")
+        assert table.index.tolist() == ["Baseline", *[lever["name"] for lever in results["levers"]], views.OURS_ROW]
+        assert table.at["Baseline", "Total (EUR)"] == pytest.approx(results["summary"]["operational"]["total_eur"])
+        assert table.at[views.OURS_ROW, "CO2 (kg CO2e)"] == pytest.approx(results["summary"]["ours"]["co2_kg"])
+        assert views.lever_sentence(views.lever_table(results["summary"], results["levers"])) in text
+    if "move_cost_steps" in keys:
+        assert "What if moving a job costs more?" in titles
+        moves = views.move_cost_table(results["move_cost_steps"])
+        assert views.move_cost_sentence(moves, results["params"]["move_eur"]) in text
+        shown = find_table(page.tabs[0], "Jobs moved")
+        assert shown["Our router (EUR)"].tolist() == pytest.approx(moves["ours_eur"].tolist())
 
 
 def test_page_says_where_another_strategy_wins(page, results):
@@ -122,8 +173,13 @@ def test_every_screen_says_what_is_assumed(page):
     assert facts.at["The fleet: cards, servers, ages", "Status"] == "Assumed"
     assert facts.at["Day-ahead prices for each 15 minutes", "Status"] == "Real"
     not_modelled = " ".join(block.value for block in page.tabs[4].markdown)
-    for word in ("Rebound effect", "Imports", "Network energy", "idle time", "one block", "No language model", "No map"):
+    for word in ("Rebound effect", "Imports", "Network energy", "idle time", "one block", "No language model", "No map",
+                 "A queue from the week before", "The cost of waiting"):
         assert word in not_modelled
+    assert facts.at["Runtime of each job", "Status"] == "Assumed"
+    assert facts.at["Queue of the baseline", "Status"] == "Assumed"
+    assert "CC BY 4.0" in facts.at["Job sizes, lengths and arrival times", "Source"]
+    assert "cannot wait" not in " ".join(facts["Note"])
 
 
 def test_carbon_price_is_shown_with_its_date(page, results):
@@ -167,7 +223,7 @@ def test_carbon_price_step_swaps_the_summary_table(folder, results):
     assert len(radio.options) == len(steps)
     radio.set_value(radio.options[-1]).run()
     assert not at.exception
-    table = at.tabs[0].dataframe[0].value
+    table = find_table(at.tabs[0], "Electricity (EUR)")
     for strategy, row in steps[-1]["summary"].items():
         assert table.at[views.STRATEGY_LABELS[strategy], "Total (EUR)"] == pytest.approx(row["total_eur"])
         assert table.at[views.STRATEGY_LABELS[strategy], "Carbon price (EUR)"] == pytest.approx(row["carbon_eur"])
@@ -192,6 +248,67 @@ def test_mock_data_gets_a_clear_warning(folder, monkeypatch, tmp_path):
     at = run_app()
     assert not at.exception
     assert any("MOCK" in block.value and "prices" in block.value for block in at.error)
+
+
+NEW_KEYS = ("waiting", "seed_steps", "levers", "move_cost_steps")
+
+
+def run_on_changed_results(folder, monkeypatch, tmp_path, change) -> AppTest:
+    """Copy the result files, let `change` edit the results dict, and run the app on the copy."""
+    for name in ROUTER_FILES:
+        shutil.copy(folder / name, tmp_path / name)
+    changed = json.loads((tmp_path / "results.json").read_text())
+    change(changed)
+    (tmp_path / "results.json").write_text(json.dumps(changed))
+    monkeypatch.setattr(src.contracts, "DATA_DIR", tmp_path)
+    return run_app()
+
+
+def test_page_runs_when_the_new_result_keys_are_missing(folder, monkeypatch, tmp_path):
+    def drop_new_keys(changed: dict) -> None:
+        for key in NEW_KEYS:
+            changed.pop(key, None)
+
+    at = run_on_changed_results(folder, monkeypatch, tmp_path, drop_new_keys)
+    assert not at.exception
+    assert not at.error
+    titles = [block.value for block in at.tabs[0].subheader]
+    assert "What each part of the router does" not in titles
+    assert "What if moving a job costs more?" not in titles
+    assert "The four strategies" in titles
+    assert "The price of the saving is waiting" not in tab_text(at.tabs[0])
+    assert len(at.metric) == 4
+
+
+def test_page_shows_hand_made_new_result_keys(folder, results, monkeypatch, tmp_path):
+    def row(total: float, co2: float, fallbacks: int, moved: int = 0) -> dict:
+        return {"total_eur": total, "elec_eur": total, "carbon_eur": 0.0, "wear_eur": 0.0, "move_eur": 0.0, "co2_kg": co2,
+                "energy_kwh": 1.0, "fallbacks": fallbacks, "moved": moved, "jobs": 10, "not_placed": 0}
+
+    made = {
+        "waiting": {"ours": {"median_h": 2.0, "median_flexible_h": 3.5, "share_over_12h": 0.25},
+                    "operational": {"median_h": 0.0, "median_flexible_h": 0.5, "share_over_12h": 0.1}},
+        "seed_steps": [{"seed": 0, "summary": {"ours": row(80, 60, 5), "operational": row(100, 100, 50)}},
+                       {"seed": 1, "summary": {"ours": row(90, 70, 9), "operational": row(100, 100, 30)}}],
+        "levers": [{"key": "home_only", "name": "Only wait", "summary": row(90, 99.5, 7)},
+                   {"key": "no_wait", "name": "Only move", "summary": row(105, 70, 8)}],
+        "move_cost_steps": [{"move_eur": 0.02, "summary": {"ours": row(80, 60, 5, 40), "operational": row(100, 100, 50)}},
+                            {"move_eur": 0.5, "summary": {"ours": row(110, 65, 5, 20), "operational": row(100, 100, 50)}}],
+    }
+    at = run_on_changed_results(folder, monkeypatch, tmp_path, lambda changed: changed.update(made))
+    assert not at.exception
+    text = tab_text(at.tabs[0])
+    assert "starts a median of 3.5 hours after it arrives (baseline: 0.5 hours)" in text
+    assert "25 % of all jobs start more than 12 hours after they arrive (baseline: 10 %)" in text
+    assert "Over 2 draws the cost falls by 10.0 to 20.0 % and the CO2 falls by 30.0 to 40.0 %. This page shows draw 0." in text
+    assert "Over 2 draws our router is late for 5 to 9 jobs and the baseline for 30 to 50 jobs." in text
+    levers = find_table(at.tabs[0], "Cost against the baseline (%)")
+    assert levers.index.tolist()[1:3] == ["Only wait", "Only move"]
+    assert levers.loc["Only move", "Total (EUR)"] == 105
+    assert views.lever_sentence(views.lever_table(results["summary"], made["levers"])) in text
+    moves = find_table(at.tabs[0], "Jobs moved")
+    assert moves["Jobs moved"].tolist() == [40, 20]
+    assert "it is gone when a move costs about 0.02 to 0.50 EUR" in text
 
 
 def test_no_files_gives_one_clear_message_and_stops(monkeypatch, tmp_path):

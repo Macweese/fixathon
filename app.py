@@ -218,13 +218,16 @@ def savings_tab(data: dict) -> None:
     st.markdown(
         "**Operational baseline:** every job runs as soon as possible at its owner's site, on the owner's cards. "
         "**Our router:** each job goes to the site, card type and start time with the lowest total cost "
-        "(electricity + carbon price + wear + moving data). It keeps every deadline that it can keep.")
+        "(electricity + carbon price + wear + moving data). The deadline is a hard rule: "
+        "a job is late only if no free card can meet its deadline when the job is placed.")
     col = st.columns(4)
     col[0].metric("Cost saved in the week", fmt_eur(saved["eur_saved"]))
-    col[0].caption(f"{saved['eur_saved_share']:.1%} less than the baseline ({fmt_eur(table.at['operational', 'total_eur'])}).")
+    col[0].caption(f"{saved['eur_saved_share']:.1%} less than the baseline ({fmt_eur(table.at['operational', 'total_eur'])}). "
+                   "Counted for the jobs that arrive in the week. Some of them run in the days after it.")
     col[1].metric("CO2 avoided (electricity)", fmt_number(saved["co2_kg_avoided"], "kg CO2e"))
     col[1].caption(f"{saved['co2_avoided_share']:.1%} less than the baseline "
-                   f"({fmt_number(table.at['operational', 'co2_kg'], 'kg CO2e')}). CO2 is counted next to EUR, not inside it.")
+                   f"({fmt_number(table.at['operational', 'co2_kg'], 'kg CO2e')}). The cost includes the carbon price of "
+                   f"the CO2 that our schedule emits ({fmt_eur(table.at['ours', 'carbon_eur'])} of our cost).")
     one_card = (f"{spec.at[REFERENCE_CARD, 'embodied_kg']:,.0f} kg CO2e to make one {REFERENCE_CARD}. "
                 "This is a one-time number, not a number for each week.")
     if "gpus_not_bought_pooling_only" in capacity and "embodied_kg_avoided_pooling_only" in capacity:
@@ -240,6 +243,9 @@ def savings_tab(data: dict) -> None:
                        f"The shared pool must buy {capacity.get('gpus_pooled', 0):,}.")
         col[3].metric("Manufacturing CO2 of those GPUs", fmt_number(capacity["embodied_kg_avoided"], "kg CO2e"))
         col[3].caption(one_card)
+    for sentence in (views.waiting_sentence(results.get("waiting")), views.seed_sentence(results.get("seed_steps"))):
+        if sentence:  # results.json of an older run does not have these keys
+            st.markdown(sentence)
     st.caption(
         f"One week: {DEMO_START:%d %b} to {DEMO_END - SLOT:%d %b %Y}. {results.get('jobs', 0):,} jobs on {results.get('cards', 0):,} GPUs. "
         f"Carbon price: {lam:,.2f} EUR for each tonne of CO2. The numbers are small because it is one week on a small fleet. "
@@ -252,12 +258,21 @@ def savings_tab(data: dict) -> None:
 
     hindsight = results.get("ours_with_hindsight")
     if hindsight:
-        gap = table.at["ours", "total_eur"] - hindsight["total_eur"]
-        st.markdown(
-            f"**Upper bound (perfect hindsight).** Our router plans with the prices that are published when a job arrives. "
-            f"If it knew every price of the week in advance, it would pay {fmt_eur(hindsight['total_eur'])} "
-            f"and emit {fmt_number(hindsight['co2_kg'], 'kg CO2e')}. "
-            f"So a perfect forecast can gain at most {fmt_eur(gap)} more ({gap / table.at['ours', 'total_eur']:.1%} of our cost).")
+        st.markdown("**Perfect knowledge.** Our router plans with the prices that are published when a job arrives. "
+                    + views.hindsight_sentence(table.at["ours", "total_eur"], hindsight["total_eur"]))
+
+    # --- C. One lever at a time ---
+    levers = views.lever_table(results["summary"], results.get("levers"))
+    if levers is not None:
+        st.subheader("What each part of the router does")
+        shown = levers.rename(columns={
+            "total_eur": "Total (EUR)", "eur_change_pct": "Cost against the baseline (%)", "co2_kg": "CO2 (kg CO2e)",
+            "co2_change_pct": "CO2 against the baseline (%)", "fallbacks": "Missed deadline rule (jobs)"})
+        st.dataframe(shown.style.format({
+            "Total (EUR)": "{:,.0f}", "Cost against the baseline (%)": "{:+.1f}", "CO2 (kg CO2e)": "{:,.0f}",
+            "CO2 against the baseline (%)": "{:+.1f}", "Missed deadline rule (jobs)": "{:,.0f}"}), width="stretch")
+        st.markdown(views.lever_sentence(levers))
+        st.caption("Each middle row is our router with one lever turned off. Assumed: deadlines, home sites, wear and moving costs.")
 
     # --- The four strategies, for one carbon price step ---
     st.subheader("The four strategies")
@@ -272,7 +287,7 @@ def savings_tab(data: dict) -> None:
     st.markdown(
         f"At {step_price:,.2f} EUR/t our router saves **{fmt_eur(step_saved['eur_saved'])}** and "
         f"**{fmt_number(step_saved['co2_kg_avoided'], 'kg CO2e')}** against the operational baseline. "
-        f"It misses the deadline rule for {step_table.at['ours', 'fallbacks']:,.0f} jobs. "
+        f"In this run it misses the deadline rule for {step_table.at['ours', 'fallbacks']:,.0f} jobs. "
         f"The baseline misses it for {step_table.at['operational', 'fallbacks']:,.0f} jobs.")
     st.dataframe(strategy_table(step_table), width="stretch")
     left, right = st.columns([5, 6])
@@ -284,17 +299,22 @@ def savings_tab(data: dict) -> None:
         show(measures_figure(step_table), "measures")
     st.markdown("**Our router is not the best at everything.** Who wins each measure:")
     st.markdown("\n".join(f"- {note}" for note in views.honest_notes(step_table)))
+    late = views.late_jobs_sentence(results.get("seed_steps"))
     st.caption(
-        "A job misses the deadline rule when no free card can finish it in time. It then runs at once on the fastest free cards. "
-        "The baseline does not wait and does not share, so many of its jobs find the owner's cards busy. "
-        "Assumed: deadlines, home sites, wear and moving costs. The cost of each strategy is counted with the full model.")
+        "A job misses the deadline rule when no card can finish it in time. It then takes the placement that finishes first. "
+        "This can be hours later. The baseline does not share and does not choose its hours: each job queues for its owner's "
+        "cards at home, first come, first served. A real operator may run urgent jobs first, and then fewer baseline jobs "
+        "would be late. The number of late jobs is the number of this run. It changes between the random draws of the job classes."
+        + (f" {late}" if late else ""))
+    st.caption("Assumed: deadlines, home sites, wear and moving costs. The cost of each strategy is counted with the full model.")
 
     # --- GPUs not bought ---
     if "gpus_alone_by_site" in capacity:
         st.subheader("GPUs not bought")
         st.markdown(
-            "**Read these numbers as an illustration, not as a forecast.** They come from short bursts of jobs that need "
-            "many GPUs and have a \"run now\" deadline. The job class and the deadline are our assumption.")
+            f"They come from short bursts: many jobs that arrive in the same {contracts.SLOT_MINUTES} minutes. "
+            f"The number for 'alone' is the sum of {len(capacity['gpus_alone_by_site'])} peaks at different times. "
+            "The job class and the deadline are our assumption, so **read these numbers as an illustration, not as a forecast.**")
         left, right = st.columns([6, 5])
         by_site = pd.DataFrame({"Every job runs at once": capacity["gpus_alone_by_site"]})
         if "gpus_alone_shifting_by_site" in capacity:
@@ -366,6 +386,21 @@ def savings_tab(data: dict) -> None:
         st.dataframe(pd.DataFrame(rows).set_index("Wear model").style.format("{:,.0f}", subset=[
             "Our router (EUR)", "Baseline (EUR)", "Wear in our cost (EUR)", "Saved (EUR)", "CO2 avoided (kg CO2e)"]), width="stretch")
         st.caption("Assumed: the wear model. The schedule is made again for each row. Only the scale of the failure curve changes.")
+
+    # --- Move cost check ---
+    moves = views.move_cost_table(results.get("move_cost_steps"))
+    if moves is not None:
+        st.subheader("What if moving a job costs more?")
+        shown = moves.rename(columns={
+            "move_eur": "Move cost (EUR for each job)", "ours_eur": "Our router (EUR)", "base_eur": "Baseline (EUR)",
+            "eur_change_pct": "Cost against the baseline (%)", "co2_change_pct": "CO2 against the baseline (%)",
+            "moved": "Jobs moved"}).set_index("Move cost (EUR for each job)")
+        shown.index = [f"{value:.2f}" for value in shown.index]
+        st.dataframe(shown.rename_axis("Move cost (EUR for each job)").style.format({
+            "Our router (EUR)": "{:,.0f}", "Baseline (EUR)": "{:,.0f}", "Cost against the baseline (%)": "{:+.1f}",
+            "CO2 against the baseline (%)": "{:+.1f}", "Jobs moved": "{:,.0f}"}), width="stretch")
+        st.caption("Assumed: " + views.move_cost_sentence(moves, results.get("params", {}).get("move_eur", float("nan")))
+                   + " The schedule is made again for each row. The baseline never moves a job.")
 
 
 # --- Tab 2: timeline -----------------------------------------------------------------------------
@@ -699,6 +734,8 @@ NOT_MODELLED = [
     "Network energy. Moving the data of a job has a flat cost and a delay, but no energy and no CO2.",
     "Prediction of idle time. The app knows the whole fleet. It does not predict when a card is free.",
     "Jobs that pause. Each job runs in one block, on one site.",
+    f"A queue from the week before. The fleet is empty on {DEMO_START:%A}.",
+    "The cost of waiting. A job that waits inside its deadline pays nothing for it.",
     "No language model. The sentence in the tab 'One job' is a template.",
     "No map. A bar chart shows the same numbers.",
 ]
@@ -722,7 +759,7 @@ def facts_table(data: dict) -> pd.DataFrame:
         ("Generation mix and carbon intensity", "Real", "Rebase / ENTSO-E mix x IPCC life-cycle factors",
          "It counts the power made in the zone. Imports are ignored. It is the average, not the marginal intensity."),
         ("Outside temperature", "Real", "Open-Meteo", "One place for each zone. Sites in the same zone share it."),
-        ("Job sizes, lengths and arrival times", "Real", "Alibaba 2020 GPU trace",
+        ("Job sizes, lengths and arrival times", "Real", "Alibaba GPU cluster trace 2020 (CC BY 4.0), Weng and others, NSDI 2022",
          f"{len(data['jobs']):,} jobs, moved onto the demo week."),
         ("GPU specs: power limit, memory, speed", "Real", "Epoch AI ML hardware table",
          "Speed follows FLOP/s (training) or memory bandwidth (inference)."),
@@ -735,7 +772,12 @@ def facts_table(data: dict) -> pd.DataFrame:
          f"{len(fleet):,} cards. Invented: is_mock is True on {fleet['is_mock'].mean():.0%} of the rows."),
         ("The sites: type, place in a zone", "Assumed", "config/router_sites.csv",
          f"{len(sites):,} sites. Invented: is_mock is True on {sites['is_mock'].mean():.0%} of the rows. Only the zone and the city are real."),
-        ("Job class, number format, deadline, home site, stay at home", "Assumed", "Our rules", "The trace does not have them."),
+        ("Job class, number format, deadline, home site, stay at home", "Assumed", "Our rules",
+         (f"The trace does not have them. The classes are drawn at random. The deadline of online inference is "
+          f"{results.get('params', {}).get('runtime_buffer', float('nan')):g} x its runtime in the trace, so on a faster card it has a little room.")),
+        ("Runtime of each job", "Assumed", "Known exactly when the job arrives (from the trace)",
+         "A real scheduler has an estimate."),
+        ("Queue of the baseline", "Assumed", "Our rule", "First come, first served at home."),
         ("PUE of each site", "Assumed", "Site defaults of the design",
          (f"It moves between a cold-weather value and a warm-weather value with the real outside temperature "
          f"({FREE_BELOW_C:g} to {MECH_ABOVE_C:g} deg C).")),

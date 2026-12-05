@@ -64,7 +64,7 @@ def test_deadline_rule_of_the_design():
 def test_deadline_check_uses_the_buffer_and_the_transfer_time():
     deadline = T0 + pd.Timedelta(hours=3)
     assert c.meets_deadline(T0, 2.0, deadline)                  # 1.5 x 2 h = 3 h: just in time
-    assert not c.meets_deadline(T0, 2.0, deadline, moved=True)  # + 0.5 h transfer: too late
+    assert not c.meets_deadline(T0 + pd.Timedelta(minutes=30), 2.0, deadline)  # a moved job starts 0.5 h later: too late
     starts = pd.DatetimeIndex([T0, T0 + pd.Timedelta(minutes=15)])
     assert np.asarray(c.meets_deadline(starts, 2.0, deadline)).tolist() == [True, False]
 

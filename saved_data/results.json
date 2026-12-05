@@ -446,6 +446,221 @@
    }
   }
  ],
+ "waiting": {
+  "ours": {
+   "median_h": 19.25,
+   "median_flexible_h": 20.5,
+   "share_over_12h": 0.7141277912889675
+  },
+  "operational": {
+   "median_h": 4.0,
+   "median_flexible_h": 4.0,
+   "share_over_12h": 0.3336281229272607
+  },
+  "price_only": {
+   "median_h": 20.25,
+   "median_flexible_h": 21.5,
+   "share_over_12h": 0.7377846562016361
+  },
+  "carbon_only": {
+   "median_h": 22.0,
+   "median_flexible_h": 22.25,
+   "share_over_12h": 0.7729383152774707
+  }
+ },
+ "levers": [
+  {
+   "key": "home_only",
+   "name": "Wait for good hours, but never leave the home site",
+   "summary": {
+    "jobs": 9046.0,
+    "total_eur": 1617.2799618931965,
+    "elec_eur": 1458.329390929691,
+    "carbon_eur": 108.27365715969026,
+    "wear_eur": 50.67691380381524,
+    "move_eur": 0.0,
+    "co2_kg": 1287.1333471194753,
+    "energy_kwh": 6777.788445757763,
+    "fallbacks": 2393.0,
+    "moved": 0.0,
+    "not_placed": 0.0
+   }
+  },
+  {
+   "key": "no_wait",
+   "name": "Move to the best site, but never wait",
+   "summary": {
+    "jobs": 9046.0,
+    "total_eur": 1785.3308909856542,
+    "elec_eur": 1509.5207787821048,
+    "carbon_eur": 90.53868815075892,
+    "wear_eur": 65.85142405279048,
+    "move_eur": 119.42,
+    "co2_kg": 1076.3039485349373,
+    "energy_kwh": 7291.169446775247,
+    "fallbacks": 4565.0,
+    "moved": 5971.0,
+    "not_placed": 0.0
+   }
+  }
+ ],
+ "move_cost_steps": [
+  {
+   "move_eur": 0.02,
+   "summary": {
+    "ours": {
+     "jobs": 9046.0,
+     "total_eur": 1412.4527945369487,
+     "elec_eur": 1204.7846980090358,
+     "carbon_eur": 72.6056113146314,
+     "wear_eur": 65.28248521328142,
+     "move_eur": 69.78,
+     "co2_kg": 863.1194878106443,
+     "energy_kwh": 6764.914300184233,
+     "fallbacks": 273.0,
+     "moved": 3489.0,
+     "not_placed": 0.0
+    },
+    "operational": {
+     "jobs": 9046.0,
+     "total_eur": 1748.4693840749703,
+     "elec_eur": 1585.6867410704106,
+     "carbon_eur": 108.97835957060127,
+     "wear_eur": 53.804283433958574,
+     "move_eur": 0.0,
+     "co2_kg": 1295.510693896829,
+     "energy_kwh": 7008.094329652084,
+     "fallbacks": 1568.0,
+     "moved": 0.0,
+     "not_placed": 0.0
+    }
+   }
+  },
+  {
+   "move_eur": 0.05,
+   "summary": {
+    "ours": {
+     "jobs": 9046.0,
+     "total_eur": 1478.0707507834793,
+     "elec_eur": 1218.143273049631,
+     "carbon_eur": 75.71888737425417,
+     "wear_eur": 63.858590359593954,
+     "move_eur": 120.35000000000001,
+     "co2_kg": 900.1294267029739,
+     "energy_kwh": 6754.655027270019,
+     "fallbacks": 288.0,
+     "moved": 2407.0,
+     "not_placed": 0.0
+    },
+    "operational": {
+     "jobs": 9046.0,
+     "total_eur": 1748.4693840749703,
+     "elec_eur": 1585.6867410704106,
+     "carbon_eur": 108.97835957060127,
+     "wear_eur": 53.804283433958574,
+     "move_eur": 0.0,
+     "co2_kg": 1295.510693896829,
+     "energy_kwh": 7008.094329652084,
+     "fallbacks": 1568.0,
+     "moved": 0.0,
+     "not_placed": 0.0
+    }
+   }
+  },
+  {
+   "move_eur": 0.1,
+   "summary": {
+    "ours": {
+     "jobs": 9046.0,
+     "total_eur": 1569.1364122342914,
+     "elec_eur": 1253.51242724887,
+     "carbon_eur": 78.08073464159833,
+     "wear_eur": 63.84325034382302,
+     "move_eur": 173.70000000000002,
+     "co2_kg": 928.2065459058288,
+     "energy_kwh": 6807.392190640061,
+     "fallbacks": 285.0,
+     "moved": 1737.0,
+     "not_placed": 0.0
+    },
+    "operational": {
+     "jobs": 9046.0,
+     "total_eur": 1748.4693840749703,
+     "elec_eur": 1585.6867410704106,
+     "carbon_eur": 108.97835957060127,
+     "wear_eur": 53.804283433958574,
+     "move_eur": 0.0,
+     "co2_kg": 1295.510693896829,
+     "energy_kwh": 7008.094329652084,
+     "fallbacks": 1568.0,
+     "moved": 0.0,
+     "not_placed": 0.0
+    }
+   }
+  },
+  {
+   "move_eur": 0.2,
+   "summary": {
+    "ours": {
+     "jobs": 9046.0,
+     "total_eur": 1689.1602147101657,
+     "elec_eur": 1293.2643791872822,
+     "carbon_eur": 80.70932540737192,
+     "wear_eur": 62.586510115511516,
+     "move_eur": 252.60000000000002,
+     "co2_kg": 959.4546529644782,
+     "energy_kwh": 6827.85756796578,
+     "fallbacks": 262.0,
+     "moved": 1263.0,
+     "not_placed": 0.0
+    },
+    "operational": {
+     "jobs": 9046.0,
+     "total_eur": 1748.4693840749703,
+     "elec_eur": 1585.6867410704106,
+     "carbon_eur": 108.97835957060127,
+     "wear_eur": 53.804283433958574,
+     "move_eur": 0.0,
+     "co2_kg": 1295.510693896829,
+     "energy_kwh": 7008.094329652084,
+     "fallbacks": 1568.0,
+     "moved": 0.0,
+     "not_placed": 0.0
+    }
+   }
+  },
+  {
+   "move_eur": 0.5,
+   "summary": {
+    "ours": {
+     "jobs": 9046.0,
+     "total_eur": 1969.5443823315377,
+     "elec_eur": 1339.6431964200372,
+     "carbon_eur": 86.1404414230413,
+     "wear_eur": 59.76074448845914,
+     "move_eur": 484.0,
+     "co2_kg": 1024.018561852607,
+     "energy_kwh": 6839.911649979808,
+     "fallbacks": 286.0,
+     "moved": 968.0,
+     "not_placed": 0.0
+    },
+    "operational": {
+     "jobs": 9046.0,
+     "total_eur": 1748.4693840749703,
+     "elec_eur": 1585.6867410704106,
+     "carbon_eur": 108.97835957060127,
+     "wear_eur": 53.804283433958574,
+     "move_eur": 0.0,
+     "co2_kg": 1295.510693896829,
+     "energy_kwh": 7008.094329652084,
+     "fallbacks": 1568.0,
+     "moved": 0.0,
+     "not_placed": 0.0
+    }
+   }
+  }
+ ],
  "work_share_of_fleet_capacity": 0.6242822638246177,
  "work_share_of_site_capacity": {
   "frankfurt-dc": 0.6242829719225365,
@@ -462,5 +677,162 @@
   "date": "2026-12-05",
   "is_fallback": false
  },
- "made_at": "2026-12-05T03:00:02+00:00"
+ "seed_steps": [
+  {
+   "seed": 0,
+   "summary": {
+    "ours": {
+     "jobs": 9046,
+     "total_eur": 1412.4527945369487,
+     "elec_eur": 1204.7846980090358,
+     "carbon_eur": 72.6056113146314,
+     "wear_eur": 65.28248521328142,
+     "move_eur": 69.78,
+     "co2_kg": 863.1194878106443,
+     "energy_kwh": 6764.914300184233,
+     "fallbacks": 273,
+     "moved": 3489,
+     "not_placed": 0
+    },
+    "operational": {
+     "jobs": 9046,
+     "total_eur": 1748.4693840749703,
+     "elec_eur": 1585.6867410704106,
+     "carbon_eur": 108.97835957060127,
+     "wear_eur": 53.804283433958574,
+     "move_eur": 0.0,
+     "co2_kg": 1295.510693896829,
+     "energy_kwh": 7008.094329652084,
+     "fallbacks": 1568,
+     "moved": 0,
+     "not_placed": 0
+    }
+   }
+  },
+  {
+   "seed": 1,
+   "summary": {
+    "ours": {
+     "jobs": 9046.0,
+     "total_eur": 1439.6977958813216,
+     "elec_eur": 1230.3527551176167,
+     "carbon_eur": 82.91781060799683,
+     "wear_eur": 58.627230155707906,
+     "move_eur": 67.8,
+     "co2_kg": 985.7086377555495,
+     "energy_kwh": 6569.036141318964,
+     "fallbacks": 468.0,
+     "moved": 3390.0,
+     "not_placed": 0.0
+    },
+    "operational": {
+     "jobs": 9046.0,
+     "total_eur": 1738.5186206924702,
+     "elec_eur": 1573.3536292367073,
+     "carbon_eur": 110.92445687255535,
+     "wear_eur": 54.24053458320766,
+     "move_eur": 0.0,
+     "co2_kg": 1318.6454692410289,
+     "energy_kwh": 7048.4348736263755,
+     "fallbacks": 2026.0,
+     "moved": 0.0,
+     "not_placed": 0.0
+    }
+   }
+  },
+  {
+   "seed": 2,
+   "summary": {
+    "ours": {
+     "jobs": 9046.0,
+     "total_eur": 1440.7919426104684,
+     "elec_eur": 1230.8496010629794,
+     "carbon_eur": 66.06862712584258,
+     "wear_eur": 66.89371442164624,
+     "move_eur": 76.98,
+     "co2_kg": 785.4092620761124,
+     "energy_kwh": 6862.386658488122,
+     "fallbacks": 322.0,
+     "moved": 3849.0,
+     "not_placed": 0.0
+    },
+    "operational": {
+     "jobs": 9046.0,
+     "total_eur": 1788.7180104383867,
+     "elec_eur": 1621.5204296305615,
+     "carbon_eur": 112.07875521739619,
+     "wear_eur": 55.11882559042898,
+     "move_eur": 0.0,
+     "co2_kg": 1332.3675132833594,
+     "energy_kwh": 7132.876614874367,
+     "fallbacks": 1549.0,
+     "moved": 0.0,
+     "not_placed": 0.0
+    }
+   }
+  },
+  {
+   "seed": 3,
+   "summary": {
+    "ours": {
+     "jobs": 9046.0,
+     "total_eur": 1368.6509252226504,
+     "elec_eur": 1163.2227755793663,
+     "carbon_eur": 65.31376299746364,
+     "wear_eur": 62.05438664582065,
+     "move_eur": 78.06,
+     "co2_kg": 776.4356038690399,
+     "energy_kwh": 6514.8081874864765,
+     "fallbacks": 273.0,
+     "moved": 3903.0,
+     "not_placed": 0.0
+    },
+    "operational": {
+     "jobs": 9046.0,
+     "total_eur": 1725.0563361342247,
+     "elec_eur": 1563.0095413099725,
+     "carbon_eur": 107.72484701942753,
+     "wear_eur": 54.32194780482476,
+     "move_eur": 0.0,
+     "co2_kg": 1280.6092132599563,
+     "energy_kwh": 6933.151419652273,
+     "fallbacks": 1241.0,
+     "moved": 0.0,
+     "not_placed": 0.0
+    }
+   }
+  },
+  {
+   "seed": 4,
+   "summary": {
+    "ours": {
+     "jobs": 9046.0,
+     "total_eur": 1414.639378805034,
+     "elec_eur": 1230.767538130909,
+     "carbon_eur": 66.24431581194057,
+     "wear_eur": 63.94752486218452,
+     "move_eur": 53.68,
+     "co2_kg": 787.4978104129881,
+     "energy_kwh": 6695.213083378889,
+     "fallbacks": 1088.0,
+     "moved": 2684.0,
+     "not_placed": 0.0
+    },
+    "operational": {
+     "jobs": 9046.0,
+     "total_eur": 1753.071207416377,
+     "elec_eur": 1589.072091528922,
+     "carbon_eur": 109.69195770627029,
+     "wear_eur": 54.30715818118469,
+     "move_eur": 0.0,
+     "co2_kg": 1303.9937910873787,
+     "energy_kwh": 7003.384500891826,
+     "fallbacks": 1672.0,
+     "moved": 0.0,
+     "not_placed": 0.0
+    }
+   }
+  }
+ ],
+ "made_at": "2026-12-05T03:29:14+00:00"
 }

@@ -135,7 +135,7 @@ JOB_COLUMNS = ["job", "job_class", "work_h100_h", "k_gpus", "mem_gb", "precision
 # energy_kwh   electricity that the job adds at the meter (with PUE)
 # co2_kg       CO2e of that electricity. ALWAYS shown next to EUR, never hidden inside it.
 # elec_eur + carbon_eur + wear_eur + move_eur = total_eur  (J in DESIGN.md)
-# fallback     True: no placement met the deadline. The job ran on the fastest free cards at once.
+# fallback     True: no placement met the deadline rule. The job took the placement that finishes first (this can be hours later).
 # strategy     one of STRATEGIES
 STRATEGIES = ["ours", "operational", "price_only", "carbon_only"]
 PLACEMENT_COLUMNS = ["job", "strategy", "site", "zone", "server", "card_type", "cards", "start_ts", "end_ts",
@@ -214,7 +214,8 @@ def deadline_for(job_class: str, submit_ts: pd.Timestamp, trace_duration_h: floa
 
     training, fine_tuning:  submit + max(4 x duration, 24 h)
     batch_inference:        submit + 24 h
-    online_inference:       runs now: submit + 1.5 x duration (the runtime buffer), so it cannot wait
+    online_inference:       the tightest deadline: submit + 1.5 x duration in the trace. On the card of the
+                            trace it cannot wait. On a faster card it has a little room.
     """
     if job_class in ("training", "fine_tuning"):
         return submit_ts + pd.Timedelta(hours=max(4 * trace_duration_h, 24))
@@ -225,9 +226,13 @@ def deadline_for(job_class: str, submit_ts: pd.Timestamp, trace_duration_h: floa
     raise ValueError(f"Unknown job class {job_class!r}. Use one of {JOB_CLASSES}.")
 
 
-def meets_deadline(start_ts, duration_hours, deadline_ts, moved=False, params: Params = DEFAULT_PARAMS):
-    """Hard rule: start + transfer time (if moved) + 1.5 x runtime <= deadline. Works on arrays."""
-    hours = params.runtime_buffer * np.asarray(duration_hours, dtype=float) + np.where(moved, params.move_delay_h, 0.0)
+def meets_deadline(start_ts, duration_hours, deadline_ts, params: Params = DEFAULT_PARAMS):
+    """Hard rule: start + 1.5 x runtime <= deadline. Works on arrays.
+
+    `start_ts` is the time at which the job starts on the cards. For a moved job the data must arrive
+    first: it cannot start before submit + `move_delay_h`. The scheduler checks that part.
+    """
+    hours = params.runtime_buffer * np.asarray(duration_hours, dtype=float)
     return start_ts + pd.to_timedelta(hours, unit="h") <= deadline_ts
 
 

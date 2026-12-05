@@ -48,6 +48,8 @@ SLOTS_PER_DAY = round(24 / SLOT_H)
 MARKET_OFFSET_SLOTS = round(1 / SLOT_H)   # the market day is in Central European Time: UTC + 1 h in winter
 PRICES_KNOWN_HOUR_UTC = 16                # measured: the API has the prices of the next day at this time (docs/research/L3.md)
 CI_LATENCY_SLOTS = round(2 / SLOT_H)      # the newest carbon intensity that we know is 2 hours old
+MOVE_COST_STEPS = [0.02, 0.05, 0.10, 0.20, 0.50]  # EUR for moving one job. The first one is the default in Params.
+SEEDS = [0, 1, 2, 3, 4]                   # random draws of the job classes. The app shows seed 0.
 EARLIER_IS_BETTER = 1e-9                  # between two equal placements, take the earlier start
 RATE_NAMES = ["pue", "elec", "co2", "af"]
 
@@ -323,19 +325,21 @@ def arrival_order(jobs: pd.DataFrame) -> pd.DataFrame:
 
 def schedule(jobs: pd.DataFrame, fleet: pd.DataFrame, sites: pd.DataFrame, specs: pd.DataFrame, slots: pd.DataFrame,
              params: Params = DEFAULT_PARAMS, strategy: str = "ours", hindsight: bool = False,
-             world: dict | None = None) -> pd.DataFrame:
+             world: dict | None = None, home_only: bool = False, start_now: bool = False) -> pd.DataFrame:
     """Place every job. Return the placement table (PLACEMENT_COLUMNS), one row for each job.
 
     Give `world` (from `prepare`) if you call this many times with the same tables.
+    `home_only` and `start_now` turn one lever of the router off, to see what each lever does:
+    home_only = no job leaves its home site, start_now = no job waits for a better hour.
     """
     if strategy not in STRATEGIES:
         raise ValueError(f"Unknown strategy {strategy!r}. Use one of {STRATEGIES}.")
     world = world or prepare(fleet, sites, specs, slots, params)
     state = new_state(world)
-    home_first = strategy == "operational"
+    home_first = strategy == "operational" or home_only
     rows = []
     for job in arrival_order(jobs).itertuples(index=False):
-        choice = best_placement(world, state, job, strategy, hindsight, home_only=home_first)
+        choice = best_placement(world, state, job, strategy, hindsight, home_only=home_first, start_now=start_now)
         fallback = choice is None
         if fallback and home_first:  # the baseline waits at home, also when it is then late
             choice = best_placement(world, state, job, strategy, hindsight, home_only=True, any_deadline=True)
@@ -363,6 +367,23 @@ def summary(placements: pd.DataFrame) -> pd.DataFrame:
     )
     table["not_placed"] = placements[placements["site"] == ""].groupby("strategy").size().reindex(table.index).fillna(0).astype(int)
     return table
+
+
+def waiting(placements: pd.DataFrame, jobs: pd.DataFrame) -> pd.DataFrame:
+    """Return one row for each strategy: how long the jobs wait from arrival to start, in hours.
+
+    median_h           all jobs
+    median_flexible_h  all jobs but online inference (the jobs that have room to wait)
+    share_over_12h     share of all jobs that start more than 12 hours after they arrive
+    """
+    placed = placements[placements["site"] != ""].merge(jobs[["job", "submit_ts", "job_class"]], on="job")
+    placed["wait_h"] = (placed["start_ts"] - placed["submit_ts"]) / pd.Timedelta(hours=1)
+    flexible = placed[placed["job_class"] != "online_inference"]
+    return pd.DataFrame({
+        "median_h": placed.groupby("strategy", sort=False)["wait_h"].median(),
+        "median_flexible_h": flexible.groupby("strategy", sort=False)["wait_h"].median(),
+        "share_over_12h": (placed["wait_h"] > 12).groupby(placed["strategy"], sort=False).mean(),
+    })
 
 
 def busy_share(placements: pd.DataFrame, n_cards: int, first_ts: pd.Timestamp, last_ts: pd.Timestamp) -> pd.Series:
@@ -431,6 +452,29 @@ def run_all(jobs: pd.DataFrame, fleet: pd.DataFrame, sites: pd.DataFrame, specs:
         {"name": "harsher: 1e-6 failures per hour at 10,000 hours", "weibull_eta_flh": HARSH_ETA_FLH, "summary": harsh_table.to_dict("index")},
     ]
 
+    # What does each lever do? Turn one off: no moving (home_only), or no waiting (start_now, no transfer time).
+    say("One lever at a time ...")
+    no_wait = dataclasses.replace(params, move_delay_h=0.0)
+    levers = [
+        {"key": "home_only", "name": "Wait for good hours, but never leave the home site",
+         "summary": summary(schedule(jobs, fleet, sites, specs, slots, params, "ours", world=world, home_only=True)).loc["ours"].to_dict()},
+        {"key": "no_wait", "name": "Move to the best site, but never wait",
+         "summary": summary(schedule(jobs, fleet, sites, specs, slots, no_wait, "ours", start_now=True,
+                                     world=prepare(fleet, sites, specs, slots, no_wait))).loc["ours"].to_dict()},
+    ]
+
+    # What if moving a job costs more? The baseline never moves a job, so its cost stays the same.
+    move_steps = []
+    for move_eur in MOVE_COST_STEPS:
+        if move_eur == params.move_eur:
+            table = summary(placements).loc["ours"].to_dict()
+        else:
+            say(f"Move cost {move_eur} EUR ...")
+            step_params = dataclasses.replace(params, move_eur=move_eur)
+            table = summary(schedule(jobs, fleet, sites, specs, slots, step_params, "ours",
+                                     world=prepare(fleet, sites, specs, slots, step_params))).loc["ours"].to_dict()
+        move_steps.append({"move_eur": move_eur, "summary": {"ours": table, "operational": summary(placements).loc["operational"].to_dict()}})
+
     results = {
         "jobs": len(jobs),
         "cards": len(fleet),
@@ -446,6 +490,9 @@ def run_all(jobs: pd.DataFrame, fleet: pd.DataFrame, sites: pd.DataFrame, specs:
         "work_h100_gpu_hours_by_card_type": work_by_card_type(placements, jobs).to_dict("index"),
         "carbon_price_steps": steps,
         "wear_steps": wear_steps,
+        "waiting": waiting(placements, jobs).to_dict("index"),
+        "levers": levers,
+        "move_cost_steps": move_steps,
         "work_share_of_fleet_capacity": float(load_share(jobs.assign(home_site="all"), fleet.assign(site="all"), specs,
                                                          (DEMO_END - DEMO_START) / pd.Timedelta(hours=1)).iloc[0]),
         "work_share_of_site_capacity": load_share(jobs, fleet, specs, (DEMO_END - DEMO_START) / pd.Timedelta(hours=1)).to_dict(),
@@ -475,15 +522,32 @@ def main() -> None:
     fleet, sites, specs = load_fleet(), load_router_sites(), load_gpu_specs()
     slots = load_slots(SLOTS_PATH if SLOTS_PATH.exists() else SAVED_DIR / SLOTS_PATH.name)
     trace = read_trace_week()
-    jobs = to_jobs(trace, specs, fleet)
-    users = jobs["job"].map(trace.set_index("job")["user"])
-    jobs["home_site"] = balanced_homes(jobs, users, fleet, specs)  # see src/owners.py
+
+    def demo_jobs(seed: int) -> pd.DataFrame:
+        """The job week with one random draw of the assumed job classes, and a home site for each user."""
+        table = to_jobs(trace, specs, fleet, seed=seed)
+        users = table["job"].map(trace.set_index("job")["user"])
+        table["home_site"] = balanced_homes(table, users, fleet, specs)  # see src/owners.py
+        return table
+
+    jobs = demo_jobs(SEEDS[0])
     price = carbon_price()
     params = dataclasses.replace(DEFAULT_PARAMS, carbon_price_eur_t=price["eur_t"])
     print(f"Carbon price: {price['eur_t']} EUR/t ({price['date']}{', FALLBACK' if price['is_fallback'] else ''})")
 
     placements, results = run_all(jobs, fleet, sites, specs, slots, params)
     results["carbon_price"] = price
+
+    # The job classes are drawn at random. Does the result hold for other draws?
+    world = prepare(fleet, sites, specs, slots, params)
+    seed_steps = [{"seed": SEEDS[0], "summary": {s: results["summary"][s] for s in ("ours", "operational")}}]
+    for seed in SEEDS[1:]:
+        print(f"Other draw of the job classes: seed {seed} ...", flush=True)
+        other = demo_jobs(seed)
+        seed_steps.append({"seed": seed, "summary": {
+            s: summary(schedule(other, fleet, sites, specs, slots, params, s, world=world)).loc[s].to_dict()
+            for s in ("ours", "operational")}})
+    results["seed_steps"] = seed_steps
     results["made_at"] = pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds")
 
     PLACEMENTS_PATH.parent.mkdir(parents=True, exist_ok=True)

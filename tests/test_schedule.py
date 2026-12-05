@@ -328,3 +328,36 @@ def test_cross_zone_replay_the_old_card_wins_only_when_the_other_zone_is_dear():
     night, day = wins[wins.index.hour < 5], wins[(wins.index.hour >= 7) & (wins.index.hour < 23)]
     assert (night == "new card").all()  # the dear zone is cheap at night: the new card wins
     assert (day == "old card").all()    # in the day the price gap opens: the old card wins
+
+
+# --- One lever at a time, and the waiting numbers ---------------------------------------------------
+def test_home_only_keeps_a_job_at_home_if_a_card_at_home_fits_it():
+    jobs, fleet, sites, specs, slots = JOBS, FLEET, SITES, SPECS, SLOTS
+    placed = schedule(jobs, fleet, sites, specs, slots, strategy="ours", home_only=True)
+    placed = placed[placed["site"] != ""].merge(jobs[["job", "home_site"]], on="job")
+    at_home = placed["site"] == placed["home_site"]
+    assert at_home.mean() > 0.5
+    assert placed.loc[~at_home, "fallback"].all()  # a job leaves home only if no card at home fits it
+    assert (placed.loc[at_home, "move_eur"] == 0).all()
+
+
+def test_start_now_starts_every_job_that_keeps_its_deadline_when_it_arrives():
+    jobs, fleet, sites, specs, slots = JOBS, FLEET, SITES, SPECS, SLOTS
+    no_transfer = Params(move_delay_h=0.0)
+    placed = schedule(jobs, fleet, sites, specs, slots, no_transfer, strategy="ours", start_now=True)
+    on_time = placed[~placed["fallback"]].merge(jobs[["job", "submit_ts"]], on="job")
+    assert len(on_time) > 0
+    assert (on_time["start_ts"] == on_time["submit_ts"]).all()
+
+
+def test_waiting_is_the_time_from_arrival_to_start():
+    from src.schedule import waiting
+
+    jobs, fleet, sites, specs, slots = JOBS, FLEET, SITES, SPECS, SLOTS
+    placed = pd.concat([schedule(jobs, fleet, sites, specs, slots, strategy=s) for s in ("ours", "operational")])
+    table = waiting(placed, jobs)
+    by_hand = placed[placed["site"] != ""].merge(jobs[["job", "submit_ts"]], on="job")
+    hours = (by_hand["start_ts"] - by_hand["submit_ts"]) / pd.Timedelta(hours=1)
+    assert table.loc["ours", "median_h"] == pytest.approx(hours[by_hand["strategy"] == "ours"].median())
+    assert table.loc["operational", "share_over_12h"] == pytest.approx((hours[by_hand["strategy"] == "operational"] > 12).mean())
+    assert (table["median_h"] >= 0).all()

@@ -86,6 +86,121 @@ def test_work_share_adds_up_to_one_for_each_strategy():
     assert share.sum(axis=0).tolist() == [1.0, 1.0]
 
 
+# --- Savings screen: sentences and small tables built from the numbers ---------------------------
+def row(total: float, co2: float, fallbacks: int = 0, moved: int = 0) -> dict:
+    return {"total_eur": total, "co2_kg": co2, "fallbacks": fallbacks, "moved": moved}
+
+
+def test_words_for_a_change_come_from_the_number():
+    assert views.pct_change(80.0, 100.0) == pytest.approx(-20.0)
+    assert views.describe_change("the cost", -12.34) == "cuts the cost by 12.3 %"
+    assert views.describe_change("the cost", 3.0) == "raises the cost by 3.0 %"
+    assert views.describe_change("the CO2", -0.4) == "changes the CO2 by only -0.4 %"
+    assert views.change_range("the cost", [-20.0, -10.0]) == "the cost falls by 10.0 to 20.0 %"
+    assert views.change_range("the cost", [5.0, 10.0]) == "the cost rises by 5.0 to 10.0 %"
+    assert views.change_range("the cost", [-5.0, 10.0]) == "the cost changes by -5.0 to +10.0 %"
+
+
+def test_waiting_sentence_has_the_numbers_of_both_sides():
+    waiting = {"ours": {"median_h": 2.0, "median_flexible_h": 3.5, "share_over_12h": 0.25},
+               "operational": {"median_h": 0.0, "median_flexible_h": 0.5, "share_over_12h": 0.1}}
+    assert views.waiting_sentence(waiting) == (
+        "The price of the saving is waiting. With our router a job that can wait starts a median of 3.5 hours "
+        "after it arrives (baseline: 0.5 hours). 25 % of all jobs start more than 12 hours after they arrive "
+        "(baseline: 10 %). Every job that is not counted as late starts in time for our deadline rule.")
+
+
+def test_waiting_sentence_does_not_blame_waiting_when_we_wait_less():
+    waiting = {"ours": {"median_h": 0.0, "median_flexible_h": 0.5, "share_over_12h": 0.0},
+               "operational": {"median_h": 0.0, "median_flexible_h": 2.0, "share_over_12h": 0.1}}
+    assert views.waiting_sentence(waiting).startswith("With our router a job that can wait starts a median of 0.5 hours")
+
+
+def test_sentences_are_left_out_when_the_key_is_missing():
+    assert views.waiting_sentence(None) is None
+    assert views.waiting_sentence({"ours": {}}) is None
+    assert views.seed_sentence(None) is None
+    assert views.seed_sentence([]) is None
+    assert views.late_jobs_sentence(None) is None
+    assert views.lever_table(SUMMARY, None) is None
+    assert views.lever_table(SUMMARY, []) is None
+    assert views.move_cost_table(None) is None
+    assert views.move_cost_table([{"move_eur": 0.02, "summary": {"ours": row(1, 1)}}]) is None  # no baseline
+
+
+def test_seed_sentence_gives_the_smallest_and_the_largest_change():
+    steps = [{"seed": 0, "summary": {"ours": row(80, 60, 5), "operational": row(100, 100, 50)}},
+             {"seed": 1, "summary": {"ours": row(90, 70, 9), "operational": row(100, 100, 30)}},
+             {"seed": 2, "summary": {"ours": row(85, 65, 7), "operational": row(100, 100, 40)}}]
+    assert views.seed_sentence(steps) == ("The job classes are drawn at random. Over 3 draws the cost falls by 10.0 to 20.0 % "
+                                          "and the CO2 falls by 30.0 to 40.0 %. This page shows draw 0.")
+    assert views.late_jobs_sentence(steps) == "Over 3 draws our router is late for 5 to 9 jobs and the baseline for 30 to 50 jobs."
+
+
+def test_hindsight_sentence_says_less_or_more():
+    assert views.hindsight_sentence(100.0, 95.0) == (
+        "The same scheduler with perfect knowledge of the week would pay 95.0 EUR (5.0 % less).")
+    assert views.hindsight_sentence(100.0, 102.0).endswith("(2.0 % more).")
+
+
+LEVERS = [{"key": "home_only", "name": "Only wait", "summary": row(170.0, 99.5, 20)},
+          {"key": "no_wait", "name": "Only move", "summary": row(202.0, 70.0, 30)}]
+
+
+def test_lever_table_has_four_rows_and_changes_against_the_baseline():
+    table = views.lever_table(SUMMARY, LEVERS)
+    assert table.index.tolist() == ["Baseline", "Only wait", "Only move", "Our router: move and wait"]
+    assert table["total_eur"].tolist() == [200.0, 170.0, 202.0, 150.0]
+    assert table["eur_change_pct"].tolist() == pytest.approx([0.0, -15.0, 1.0, -25.0])
+    assert table["co2_change_pct"].tolist() == pytest.approx([0.0, -0.5, -30.0, -20.0])
+    assert table["fallbacks"].tolist() == [50, 20, 30, 5]
+
+
+def test_lever_sentence_states_only_what_the_numbers_show():
+    sentence = views.lever_sentence(views.lever_table(SUMMARY, LEVERS))
+    assert "Only wait: this cuts the cost by 15.0 % and changes the CO2 by only -0.5 %." in sentence
+    assert "Only move: this raises the cost by 1.0 % and cuts the CO2 by 30.0 %." in sentence
+    # Our router has the lowest cost here, but "Only move" has the lowest CO2: no claim that the full router wins both.
+    assert "The saving needs both" not in sentence
+    assert sentence.endswith("The lowest cost is in the row 'Our router: move and wait'. The lowest CO2 is in the row 'Only move'.")
+
+
+def test_lever_sentence_says_the_saving_needs_both_when_the_full_router_wins_both():
+    levers = [{"key": "home_only", "name": "Only wait", "summary": row(170.0, 99.5)},
+              {"key": "no_wait", "name": "Only move", "summary": row(202.0, 90.0)}]
+    sentence = views.lever_sentence(views.lever_table(SUMMARY, levers))
+    assert sentence.endswith("The saving needs both: the full router has the lowest cost and the lowest CO2 of these rows.")
+
+
+def move_steps(ours_totals: list) -> list:
+    costs = [0.02, 0.05, 0.10, 0.20, 0.50]
+    return [{"move_eur": cost, "summary": {"ours": row(total, 80.0 + i, 5, 100 - 10 * i), "operational": row(200.0, 100.0)}}
+            for i, (cost, total) in enumerate(zip(costs, ours_totals, strict=True))]
+
+
+def test_move_cost_table_has_one_row_for_each_step():
+    table = views.move_cost_table(move_steps([150.0, 160.0, 175.0, 190.0, 210.0])[::-1])  # any order in the file
+    assert table["move_eur"].tolist() == [0.02, 0.05, 0.10, 0.20, 0.50]
+    assert table["eur_change_pct"].tolist() == pytest.approx([-25.0, -20.0, -12.5, -5.0, 5.0])
+    assert table["co2_change_pct"].tolist() == pytest.approx([-20.0, -19.0, -18.0, -17.0, -16.0])
+    assert table["moved"].tolist() == [100, 90, 80, 70, 60]
+
+
+def test_move_cost_sentence_finds_the_break_even_in_the_table():
+    table = views.move_cost_table(move_steps([150.0, 160.0, 175.0, 190.0, 210.0]))
+    assert views.move_cost_sentence(table, 0.02) == (
+        "The cost of moving a job (0.02 EUR) is a placeholder. We have no source for it. "
+        "The CO2 saving is robust: 16.0 to 20.0 % less in every row. "
+        "The cost saving is not: it is gone when a move costs about 0.20 to 0.50 EUR.")
+
+
+def test_move_cost_sentence_when_the_cost_saving_stays_or_never_was():
+    stays = views.move_cost_sentence(views.move_cost_table(move_steps([150.0, 160.0, 175.0, 190.0, 199.0])), 0.02)
+    assert stays.endswith("The cost saving stays in every row, up to 0.50 EUR for each move.")
+    never = views.move_cost_sentence(views.move_cost_table(move_steps([201.0, 210.0, 220.0, 230.0, 240.0])), 0.02)
+    assert never.endswith("There is no cost saving, even when a move costs 0.02 EUR.")
+
+
 # --- Timeline screen ---------------------------------------------------------------------------
 def test_card_bars_have_one_row_for_each_job_and_card():
     placements = pd.DataFrame({

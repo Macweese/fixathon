@@ -1,22 +1,25 @@
-# Saved copy of real data
+# Saved copy of the router files
 
-These three files are a small copy of real data. With them, the app starts at once: no downloads, no API limits, no waiting.
+With these files, the app starts at once: no downloads, no API limits, no waiting.
 
 | File | What it has |
 |---|---|
-| `grid.parquet` | Real day-ahead prices, carbon intensity and temperature for five zones, for each hour from 4 November to 3 December 2026 |
-| `forecast.parquet` | Our carbon forecast for the same days, with the real values next to it |
-| `replay.parquet` | The result of the replay: where each strategy sent each job |
+| `slots.parquet` | Real day-ahead prices, carbon intensity and temperature for eight zones, for each 15 minutes from 4 November to 3 December 2026 |
+| `trace_week.parquet` | One week of real GPU jobs from the Alibaba trace: size, length, arrival time, user |
+| `jobs.parquet` | The same jobs in the format of the router, with a class, a deadline and a home site (our rules) |
+| `placements.parquet` | Where and when each strategy runs each job, and what it costs |
+| `results.json` | The totals that the app shows, the carbon price and the numbers of the cost model |
 
 ## Where the data comes from
 
 - Prices and generation: ENTSO-E Transparency Platform, read with the Rebase Grid API.
 - Carbon intensity: calculated by us from the generation and the emission factors in `config/emission_factors.csv`.
 - Temperature: Open-Meteo.
-- The customer jobs in the replay are invented. The site values (PUE, age, capacity) are a scenario.
+- Jobs: Alibaba cluster trace `cluster-trace-gpu-v2020` (https://github.com/alibaba/clusterdata). Its licence is Creative Commons Attribution 4.0. The paper is: Weng and others, "MLaaS in the Wild", NSDI 2022. We changed the data: we took one week, kept the jobs that fit our rules, and moved the dates to 23 to 29 November 2026.
+- The GPU fleet, the sites, the home site of each job, the job classes and the deadlines are invented. They are in `config/` and in the code, with `is_mock = True` where a table has that column.
 
 ## Rules
 
-- This is real data. It never has `is_mock = True`.
-- Do not change the files by hand. To make a new copy, run the three build commands in the main README, and then `python -m src.save_data`.
-- A test checks that `replay.parquet` is the result of the code on this data. If you change the replay code, the test tells you to make a new copy.
+- The slot table and the job sizes are real data. They never have `is_mock = True`.
+- Do not change the files by hand. To make a new copy, run the commands in the main README, and then `python -m src.save_data`.
+- `python -m src.save_data` checks that the files belong together before it copies them.
