@@ -50,7 +50,9 @@ def test_duration_and_slots():
 
 
 def test_deadline_rule_of_the_design():
-    hours = lambda job_class, duration: (c.deadline_for(job_class, T0, duration) - T0) / pd.Timedelta(hours=1)
+    def hours(job_class, duration):
+        return (c.deadline_for(job_class, T0, duration) - T0) / pd.Timedelta(hours=1)
+
     assert hours("training", 2) == 24       # max(4 x 2, 24)
     assert hours("fine_tuning", 10) == 40   # max(4 x 10, 24)
     assert hours("batch_inference", 10) == 24

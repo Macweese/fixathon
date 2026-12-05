@@ -178,6 +178,9 @@ class Params:
     runtime_buffer: float = 1.5         # the deadline is checked against 1.5 x the expected runtime
 
 
+DEFAULT_PARAMS = Params()  # use this as the default of a `params` argument
+
+
 def has_free_cooling(pue_free, pue_mech):
     """A site has free cooling if its PUE is lower in cold weather."""
     return np.asarray(pue_free, dtype=float) < np.asarray(pue_mech, dtype=float)
@@ -219,7 +222,7 @@ def deadline_for(job_class: str, submit_ts: pd.Timestamp, trace_duration_h: floa
     raise ValueError(f"Unknown job class {job_class!r}. Use one of {JOB_CLASSES}.")
 
 
-def meets_deadline(start_ts, duration_hours, deadline_ts, moved=False, params: Params = Params()):
+def meets_deadline(start_ts, duration_hours, deadline_ts, moved=False, params: Params = DEFAULT_PARAMS):
     """Hard rule: start + transfer time (if moved) + 1.5 x runtime <= deadline. Works on arrays."""
     hours = params.runtime_buffer * np.asarray(duration_hours, dtype=float) + np.where(moved, params.move_delay_h, 0.0)
     return start_ts + pd.to_timedelta(hours, unit="h") <= deadline_ts
@@ -271,14 +274,14 @@ def load_jobs(path: Path = JOBS_PATH) -> pd.DataFrame:
 #   carbon_price() -> dict {"eur_t": float, "date": "YYYY-MM-DD", "is_fallback": bool}
 #
 # src/wear_cost.py
-#   aging_factor(theta_gpu_c, params=Params()) -> array
+#   aging_factor(theta_gpu_c, params=DEFAULT_PARAMS) -> array
 #       AF = exp(E_a / k_B * (1 / theta_ref - 1 / theta)), temperatures in KELVIN inside the function.
 #   WEIBULL_BETA, WEIBULL_ETA_FLH: one shape and one scale for all card types (shape from the Titan data).
 #   added_hazard(age_flh, aged_hours, eta_flh=WEIBULL_ETA_FLH, beta=WEIBULL_BETA) -> array
 #       dH = ((a + aged_hours) / eta) ** beta - (a / eta) ** beta.  aged_hours = sum over slots of AF * hours.
-#   wear_eur(added_hazard, value_eur, embodied_kg, k_gpus, params=Params()) -> array
-#       = sum over the k cards of dH * (V + C_restart + rho * lambda * EC / 1000) + k * C_cycle.
-#       The job runs in one block, so it has one start on each card.
+#   wear_eur(added_hazard, value_eur, embodied_kg, params=DEFAULT_PARAMS) -> array, one value for each card
+#       = dH * (V + C_restart + rho * lambda * EC / 1000) + C_cycle.
+#       The wear of a job is the sum over its k cards. The job runs in one block: one start on each card.
 #
 # src/cost.py
 #   job_power_kw(k_gpus, card, spec, server_was_off) -> float
@@ -288,13 +291,13 @@ def load_jobs(path: Path = JOBS_PATH) -> pd.DataFrame:
 #       EUR per kWh of IT load, electricity part and carbon part:
 #       PUE(temp) * (spot + adder) / 1000   and   PUE(temp) * lambda * ci * 1e-6.
 #       The scheduler takes a cumulative sum of these over the slots.
-#   cost(job, cards, start_ts, sites, specs, slots, params=Params(), server_was_off=False) -> dict
+#   cost(job, cards, start_ts, sites, specs, slots, params=DEFAULT_PARAMS, server_was_off=False) -> dict
 #       `job` is one row of the job table, `cards` the k rows of the fleet table. Returns the cost
 #       columns of PLACEMENT_COLUMNS: end_ts, energy_kwh, co2_kg, elec_eur, carbon_eur, wear_eur,
 #       move_eur, total_eur. This is the slow, clear version. The scheduler must give the same numbers.
 #
 # src/schedule.py
-#   schedule(jobs, fleet, sites, specs, slots, params=Params(), strategy="ours") -> placements table
+#   schedule(jobs, fleet, sites, specs, slots, params=DEFAULT_PARAMS, strategy="ours") -> placements table
 #       strategy "ours":         cheapest total_eur over every site, card type and start slot
 #                "operational":  each job starts at once, at its home site, on the owner's cards
 #                "price_only":   lowest elec_eur          "carbon_only":  lowest co2_kg
@@ -302,7 +305,7 @@ def load_jobs(path: Path = JOBS_PATH) -> pd.DataFrame:
 #       deadline, stay_local, one block, one site. Costs are always reported with the full model.
 #
 # src/capacity.py
-#   capacity_impact(jobs, fleet, sites, specs, slots, params=Params()) -> dict
+#   capacity_impact(jobs, fleet, sites, specs, slots, params=DEFAULT_PARAMS) -> dict
 #       {"gpus_alone": int, "gpus_pooled": int, "gpus_not_bought": int, "embodied_kg_avoided": float}
 #       gpus_alone:  new cards that the owners must buy to meet every deadline on their own hardware.
 #       gpus_pooled: the same with pooling and time shifting. A new card is a REFERENCE_CARD.
