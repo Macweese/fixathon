@@ -30,6 +30,7 @@ The sections below it still have the first plan.
 | L4: four strategies, each with a capacity limit. | "Always Frankfurt" has no capacity limit, so that every job is compared. The three other strategies have the limit. | [research/L4.md](research/L4.md) |
 | Where the AI is: the forecast model and the wear model. | The machine learning model is the carbon forecast. The wear model is a counted table. The ranker is simple math. | [PITCH.md](PITCH.md) |
 | Emission factors: IPCC values. | IPCC values. For the fuel type "other": the values of Electricity Maps. | [DATA_NOTES.md](DATA_NOTES.md) |
+| Not in the first plan. | L6: a batch scheduler for GPU jobs, and a model that picks the batch size. The jobs and the servers are invented. It is not in the app. | [research/L6.md](research/L6.md) |
 
 ## Proposed decisions
 
@@ -208,6 +209,19 @@ This is the part of the project with the most risk. Start it first.
 - **Build:** a card for the best site with one sentence that explains the reason, a chart of the trade-off between the three factors, a timeline of the next 24 hours, and the results of the replay.
 - **Done when:** a person who does not know the project can use the app and understand the result in two minutes.
 - **Needs:** Q8, L4.
+
+### L6. Batch scheduler for GPU jobs
+
+Added after the first plan. It does not change the ranker, the replay or the app.
+
+- **Goal:** group small GPU jobs into batches of 1, 2, 4 or 8. Send each batch, or each multi-GPU job, to one site, one server and one start hour. Never break a deadline.
+- **Build:**
+  - `src/cluster.py`: which GPU of which server is reserved in which hour.
+  - `src/scheduler.py`: the hard rules (deadline, no move after the start, one server for each unit), Best-Fit, the rule that picks the batch size, and a comparison with simple policies.
+  - `src/batch_model.py`: a LightGBM model that picks the batch size. It learns from a planner that sees the real future. The test is on days that the model did not see.
+- **Done when:** one command makes the results table, no job is late in any policy, and the report says if the model beats the rule. If it does not, we say so and use the rule.
+- **What is invented:** the jobs, the servers, the power of a server and the start-up energy of a batch. See [research/L6.md](research/L6.md).
+- **Needs:** L1, L3.
 
 ### If you do not use Claude Code
 

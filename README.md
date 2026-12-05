@@ -62,6 +62,9 @@ python -m src.save_data
 | `config/wear_table.csv` | The table of failure rates. `python -m src.wear` makes it again. |
 | `src/rank.py` | Ranks every site and start hour for one job |
 | `src/replay.py` | Compares the strategies over the last 30 days, with invented jobs |
+| `src/scheduler.py` | Groups GPU jobs into batches and plans a site, a server and a start hour for each batch (invented jobs, not in the app) |
+| `src/cluster.py` | The calendar of the GPU servers that the scheduler uses |
+| `src/batch_model.py` | Trains and tests the model that picks the batch size (LightGBM) |
 | `src/save_data.py` | Writes the small copy of real data into `saved_data/` |
 | `docs/DATA_NOTES.md` | What we checked about the data, and its limits |
 | `docs/research/` | The findings and open risks for each long job |
