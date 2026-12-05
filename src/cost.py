@@ -2,6 +2,8 @@
 
     J = electricity + carbon + wear + move        (all in EUR)
 
+    wear        = sum over the k cards of (added hazard x loss if the card fails) + cost of one start
+
     electricity = sum over slots of  E_t x (spot + adder) / 1000
     carbon      = sum over slots of  E_t x carbon price x CI x 1e-6
     E_t         = extra power of the job (kW) x PUE(outside temperature) x hours in the slot
@@ -129,6 +131,7 @@ def cost(job, cards: pd.DataFrame, start_ts: pd.Timestamp, sites: pd.DataFrame, 
     eta, beta = weibull(params)
     hazard = added_hazard(cards["age_flh"].to_numpy(float), aged_hours, eta, beta)
     wear = float(np.sum(wear_eur(hazard, cards["value_eur"].to_numpy(float), spec["embodied_kg"], params)))
+    wear += params.cycle_eur  # the job runs in one block: one start
 
     move_eur = params.move_eur if site["site"] != job["home_site"] else 0.0
     return {

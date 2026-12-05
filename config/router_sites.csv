@@ -1,0 +1,18 @@
+# One row for each site of the demo fleet. Written by: python -m src.fleet. Do not edit by hand.
+# The sites are INVENTED: is_mock = True on every row.
+# REAL: zone (id of the Rebase Grid API), city, lat, lon (ZONE_PLACES in src/contracts.py).
+# ASSUMPTION: site_type, pue_free, pue_mech, adder_eur_mwh, stays_on.
+#   Source of the values: the table 'Demo site defaults' in docs/DESIGN.md.
+#   adder_eur_mwh: 15 for a datacenter and a university (DESIGN.md range 10 to 20), 75 for a rig (50 to 100).
+#   A site of type rig is a few home or office PCs, counted as one small site.
+# Story of the demo: old cards are in the cheap north (SE-SE1, SE-SE2).
+#   New cards are in the expensive zones (SE-SE4, DE-LU, PL).
+site,zone,city,lat,lon,site_type,pue_free,pue_mech,adder_eur_mwh,stays_on,is_mock
+lulea-dc,SE-SE1,Lulea,65.58,22.15,datacenter,1.1,1.4,15.0,True,True
+sundsvall-dc,SE-SE2,Sundsvall,62.39,17.31,datacenter,1.1,1.4,15.0,True,True
+stockholm-uni,SE-SE3,Stockholm,59.33,18.07,university,1.5,1.5,15.0,True,True
+malmo-dc,SE-SE4,Malmo,55.6,13.0,datacenter,1.1,1.4,15.0,True,True
+oslo-rigs,NO-NO1,Oslo,59.91,10.75,rig,1.0,1.0,75.0,False,True
+helsinki-dc,FI,Helsinki,60.17,24.94,datacenter,1.1,1.4,15.0,True,True
+frankfurt-dc,DE-LU,Frankfurt,50.11,8.68,datacenter,1.1,1.4,15.0,True,True
+warsaw-rigs,PL,Warsaw,52.23,21.01,rig,1.0,1.0,75.0,False,True

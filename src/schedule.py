@@ -235,7 +235,7 @@ def best_placement(world: dict, state: dict, job, strategy: str, hindsight: bool
         # Pick k free cards on each server: the ones with the least wear ("ours"), or the first ones.
         rank = card_wear if strategy == "ours" else np.broadcast_to(np.arange(group["n"], dtype=float)[None, :, None], busy.shape)
         picked = np.argsort(np.where(busy, np.inf, rank), axis=1, kind="stable")[:, : job.k_gpus, :]  # [server, k, start]
-        wear = np.take_along_axis(card_wear, picked, axis=1).sum(axis=1)
+        wear = np.take_along_axis(card_wear, picked, axis=1).sum(axis=1) + p.cycle_eur  # one start for each job
 
         # Energy. A server that sleeps (stays_on = False) and has no other job in the run must wake up.
         was_off = ~world["stays_on"][site][:, None] & ~busy.any(axis=1)
@@ -289,7 +289,7 @@ def commit(world: dict, state: dict, job, choice: dict, strategy: str, fallback:
     aged_hours = real("af")
     eta, beta = weibull(p)
     wear = float(wear_eur(added_hazard(state["age"][cards], aged_hours, eta, beta),
-                          world["card_value"][cards], world["card_embodied"][cards], p).sum())
+                          world["card_value"][cards], world["card_embodied"][cards], p).sum()) + p.cycle_eur
     move_eur = p.move_eur if world["site_ids"][site] != job.home_site else 0.0
 
     # Book the cards: the busy count rises by 1 in each slot of the run.
@@ -389,6 +389,8 @@ def run_all(jobs: pd.DataFrame, fleet: pd.DataFrame, sites: pd.DataFrame, specs:
 
     from src.capacity import capacity_impact
     from src.contracts import DEMO_END, DEMO_START
+    from src.owners import load_share
+    from src.wear_cost import HARSH_ETA_FLH
 
     def say(text: str) -> None:
         if verbose:
@@ -418,6 +420,17 @@ def run_all(jobs: pd.DataFrame, fleet: pd.DataFrame, sites: pd.DataFrame, specs:
                                        for s in STRATEGIES], ignore_index=True))
         steps.append({"factor": factor, "carbon_price_eur_t": step_params.carbon_price_eur_t, "summary": table.to_dict("index")})
 
+    # What if wear is much larger? The harsher Weibull scale gives 5 times the hazard (src/wear_cost.py).
+    say("Harsher wear ...")
+    harsh = dataclasses.replace(params, weibull_eta_flh=HARSH_ETA_FLH)
+    harsh_world = prepare(fleet, sites, specs, slots, harsh)
+    harsh_table = summary(pd.concat([schedule(jobs, fleet, sites, specs, slots, harsh, s, world=harsh_world)
+                                     for s in STRATEGIES], ignore_index=True))
+    wear_steps = [
+        {"name": "Titan fit (default)", "weibull_eta_flh": weibull(params)[0], "summary": summary(placements).to_dict("index")},
+        {"name": "harsher: 1e-6 failures per hour at 10,000 hours", "weibull_eta_flh": HARSH_ETA_FLH, "summary": harsh_table.to_dict("index")},
+    ]
+
     results = {
         "jobs": len(jobs),
         "cards": len(fleet),
@@ -432,6 +445,10 @@ def run_all(jobs: pd.DataFrame, fleet: pd.DataFrame, sites: pd.DataFrame, specs:
         "busy_share": busy_share(placements, len(fleet), DEMO_START, DEMO_END).to_dict(),
         "work_h100_gpu_hours_by_card_type": work_by_card_type(placements, jobs).to_dict("index"),
         "carbon_price_steps": steps,
+        "wear_steps": wear_steps,
+        "work_share_of_fleet_capacity": float(load_share(jobs.assign(home_site="all"), fleet.assign(site="all"), specs,
+                                                         (DEMO_END - DEMO_START) / pd.Timedelta(hours=1)).iloc[0]),
+        "work_share_of_site_capacity": load_share(jobs, fleet, specs, (DEMO_END - DEMO_START) / pd.Timedelta(hours=1)).to_dict(),
     }
     return placements, results
 
@@ -455,6 +472,7 @@ def main() -> None:
         load_slots,
     )
     from src.jobs import read_trace_week, to_jobs
+    from src.owners import balanced_homes
 
     parser = argparse.ArgumentParser(description="Schedule the jobs of the demo week and write the files that the app reads.")
     parser.add_argument("--save", action="store_true", help="also copy the files to saved_data/ (in Git), so the app starts without downloads")
@@ -462,7 +480,10 @@ def main() -> None:
 
     fleet, sites, specs = load_fleet(), load_router_sites(), load_gpu_specs()
     slots = load_slots(SLOTS_PATH if SLOTS_PATH.exists() else SAVED_DIR / SLOTS_PATH.name)
-    jobs = to_jobs(read_trace_week(), specs, fleet)
+    trace = read_trace_week()
+    jobs = to_jobs(trace, specs, fleet)
+    users = jobs["job"].map(trace.set_index("job")["user"])
+    jobs["home_site"] = balanced_homes(jobs, users, fleet, specs)  # see src/owners.py
     price = carbon_price()
     params = dataclasses.replace(DEFAULT_PARAMS, carbon_price_eur_t=price["eur_t"])
     print(f"Carbon price: {price['eur_t']} EUR/t ({price['date']}{', FALLBACK' if price['is_fallback'] else ''})")

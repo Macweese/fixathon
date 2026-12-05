@@ -59,7 +59,7 @@ DEMO_START = pd.Timestamp("2026-11-23 00:00", tz="UTC")  # a Monday
 DEMO_END = pd.Timestamp("2026-11-30 00:00", tz="UTC")    # not included
 
 # --- Files -----------------------------------------------------------------------------------
-SLOTS_PATH = DATA_DIR / "slots.parquet"            # written by: python -m src.build_grid
+SLOTS_PATH = DATA_DIR / "slots.parquet"            # written by: python -m src.build_grid --slots
 JOBS_PATH = DATA_DIR / "jobs.parquet"              # written by: python -m src.jobs
 PLACEMENTS_PATH = DATA_DIR / "placements.parquet"  # written by: python -m src.schedule
 RESULTS_PATH = DATA_DIR / "results.json"           # written by: python -m src.schedule
@@ -74,7 +74,7 @@ GPU_SPECS_PATH = CONFIG_DIR / "gpu_specs.csv"
 #               in most zones: then the four slots of an hour have the same value.
 # temp_c        outside temperature, deg C (REAL, Open-Meteo, hourly, same value for four slots).
 #               It is read at one place for each zone. Sites in the same zone share it.
-# filled        True if a value in the row was missing at the source and we filled the gap.
+# filled        True if a value in the row was missing (at the source, or dropped by our own check) and we filled the gap.
 # There are no gaps and no empty values: each zone has every slot from SLOTS_START to SLOTS_END.
 SLOT_COLUMNS = ["ts", "zone", "spot_eur_mwh", "ci_g_kwh", "temp_c", "filled", "is_mock"]
 
@@ -103,7 +103,9 @@ FLEET_COLUMNS = ["card", "server", "site", "zone", "card_type", "n_gpus", "host_
 # speed_inference      work per hour for inference, H100 = 1.0 (follows memory bandwidth)
 # precisions           the number formats that the card supports, split by a space: "fp32 fp16 bf16"
 # embodied_kg          EC: CO2e to make one card, kg
-# source               where the row comes from.  is_mock = True if any value in the row is assumed.
+# source               where the row comes from.
+# is_mock              True if a hardware value in the row has no source that we could check.
+#                      active_kw (= TDP) and idle_kw (= 10 % of TDP) are ASSUMPTIONS on every row.
 GPU_SPEC_COLUMNS = ["card_type", "active_kw", "idle_kw", "mem_gb", "speed_training", "speed_inference",
                     "precisions", "embodied_kg", "source", "is_mock"]
 REFERENCE_CARD = "H100"  # work is counted in hours on this card
@@ -173,7 +175,7 @@ class Params:
     weibull_beta: float | None = None     # beta (shape). None = the value fitted in src/wear_cost.py
     weibull_eta_flh: float | None = None  # eta (scale, full-load hours). None = the value in src/wear_cost.py
     restart_eur: float = 5.0            # C_restart: work lost since the last checkpoint when a card fails
-    cycle_eur: float = 0.002            # C_cycle: cost of one start of a job on a card
+    cycle_eur: float = 0.002            # C_cycle: cost of one start of a job
     move_eur: float = 0.02              # C_move: send the data of a job to a site that is not its home
     move_delay_h: float = 0.5           # transfer time before a moved job can start
     runtime_buffer: float = 1.5         # the deadline is checked against 1.5 x the expected runtime
@@ -293,12 +295,12 @@ def load_placements(path: Path = PLACEMENTS_PATH) -> pd.DataFrame:
 # src/wear_cost.py
 #   aging_factor(theta_gpu_c, params=DEFAULT_PARAMS) -> array
 #       AF = exp(E_a / k_B * (1 / theta_ref - 1 / theta)), temperatures in KELVIN inside the function.
-#   WEIBULL_BETA, WEIBULL_ETA_FLH: one shape and one scale for all card types (shape from the Titan data).
+#   WEIBULL_BETA, WEIBULL_ETA_FLH: one shape and one scale for all card types, both fitted to the Titan data.
 #   added_hazard(age_flh, aged_hours, eta_flh=WEIBULL_ETA_FLH, beta=WEIBULL_BETA) -> array
 #       dH = ((a + aged_hours) / eta) ** beta - (a / eta) ** beta.  aged_hours = sum over slots of AF * hours.
 #   wear_eur(added_hazard, value_eur, embodied_kg, params=DEFAULT_PARAMS) -> array, one value for each card
-#       = dH * (V + C_restart + rho * lambda * EC / 1000) + C_cycle.
-#       The wear of a job is the sum over its k cards. The job runs in one block: one start on each card.
+#       = dH * (V + C_restart + rho * lambda * EC / 1000).
+#       The wear of a job is the sum over its k cards + C_cycle (the job runs in one block: one start).
 #
 # src/cost.py
 #   job_power_kw(k_gpus, card, spec, server_was_off) -> float
