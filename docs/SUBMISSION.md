@@ -123,6 +123,8 @@ A free app goes to sleep when nobody uses it for some time. Then the page shows 
 
 If this does not work: do not lose time. The link to the repository is enough.
 
+**A second public link: the website.** https://macweese.github.io/fixathon/ shows the result, the live job queue and the video. It does not sleep. It only works after the one-time setup in the README (section "The website").
+
 ## Questions for the experts (11:00 to 13:00)
 
 Ask the people from ABB about the fleet and the wear. Ask the people from Rebase Energy about the grid data.

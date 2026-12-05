@@ -31,6 +31,24 @@ The app reads the folder `data/` first. If `data/` does not have the four router
 
 **If the numbers in the app are not the numbers in the pitch:** you have other files in `data/`. Delete `data/slots.parquet`, `data/jobs.parquet`, `data/placements.parquet` and `data/results.json`. Then the app reads the saved copy.
 
+## The website
+
+The website is one page on GitHub Pages: https://macweese.github.io/fixathon/
+
+It shows the result, the live job queue of the app (the same animation, in the browser) and the demo video.
+Every number on it comes from `saved_data/`. Build it and look at it on your own computer:
+
+```bash
+python -m src.build_site
+```
+
+```bash
+python -m http.server -d _site 8000
+```
+
+Then open http://localhost:8000. The workflow "Website" (`.github/workflows/pages.yml`) builds the page again and publishes it after each push to `main`.
+Before the first run, an owner of the repository must set **Settings > Pages > Source** to **GitHub Actions**.
+
 ## Make the results again
 
 Run these in this order. Each one saves its network responses in `data/cache/`, so a second run is fast.
@@ -94,6 +112,7 @@ The last command trains the model on the older days and tests it on the newest 3
 | `src/capacity.py` | Counts the new GPUs that the owners must buy, alone and as one pool |
 | `src/crosszone.py` | Replays one job on an old card and on a new card over a real day |
 | `src/save_data.py` | Checks the result files and copies them to `saved_data/` |
+| `src/build_site.py`, `site/` | The website: builds one static page from `saved_data/` into `_site/` |
 | `src/forecast.py`, `src/baseline.py`, `src/as_of_check.py` | The carbon forecast of the first design (LightGBM, five zones). The router does not use it. |
 | `src/wear.py`, `src/titan.py`, `config/wear_table.csv` | The Titan failure table. `src/wear_cost.py` fits its curve to this table. |
 | `docs/DATA_NOTES.md` | What we checked about the data, and its limits |
