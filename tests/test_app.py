@@ -19,7 +19,7 @@ from src import job_queue, views
 from src.fleet import mix_shares
 
 APP = str(src.contracts.ROOT / "app.py")
-SCREENS = ["Live", "Savings", "Checks", "Fleet", "Timeline", "Replay", "Job", "Data"]
+SCREENS = ["Live", "Savings", "Batching", "Checks", "Fleet", "Timeline", "Replay", "Job", "Data"]
 ROUTER_FILES = ("slots.parquet", "jobs.parquet", "placements.parquet", "results.json")
 TILE = re.compile(r'<div class="dash-tile-label">(.*?)</div><div class="dash-tile-value">(.*?)<small>(.*?)</small></div>'
                   r'<div class="dash-tile-note[^"]*" title="[^"]*">(.*?)</div>')
@@ -495,3 +495,85 @@ def test_no_files_gives_one_clear_message_and_stops(monkeypatch, tmp_path):
     assert "python -m src.schedule" in at.error[0].value
     assert not at.button_group
     assert not tiles(at)
+
+
+# --- The batching screen (src/batch_model.py writes batching.json) ---------------------------------
+def hand_made_batching() -> dict:
+    """A batching.json with small round numbers, so that a test can say what the page must show."""
+    def row(total: float, co2: float, wait: float, units: int, batch: float = 1.0) -> dict:
+        return {"jobs": 100, "not_accepted": 0, "late": 0, "cost_eur": total, "co2_kg": co2, "total_eur": total,
+                "eur_per_gpu_hour": 0.5, "server_hours": 10, "units": units, "mean_batch": batch, "mean_wait_h": wait,
+                "paused_h": 0, "vs_first_pct": 0.0}
+
+    return {
+        "made_at": "2026-12-05T10:00:00+00:00", "grid_is_mock": False, "jobs_are_mock": True,
+        "train": {"first": "2026-10-05T00:00:00+00:00", "last": "2026-11-03T23:00:00+00:00", "days": 30},
+        "test": {"first": "2026-11-04T00:00:00+00:00", "last": "2026-12-03T23:00:00+00:00", "days": 30},
+        "jobs": 100, "servers": 12, "gpus_per_server": 8, "zones": ["SE-SE3", "DE-LU"], "carbon_eur_per_kg": 0.1,
+        "baseline": "At once, no batches", "rule": "Best hour, cheapest batch (ours)",
+        "model": "Best hour, the model picks the batch", "hindsight": "The same with a perfect forecast",
+        "policies": {"At once, no batches": row(1000, 4000, 0.0, 100),
+                     "Best hour, cheapest batch (ours)": row(900, 4200, 3.0, 40, 2.5),
+                     "Best hour, the model picks the batch": row(910, 4100, 3.1, 41, 2.4),
+                     "The same with a perfect forecast": row(880, 4300, 3.0, 40, 2.5)},
+        "batch_sizes": {"Best hour, cheapest batch (ours)": {str(size): 12.5 for size in range(1, 9)}},
+        "agreement": {"decisions": 500.0, "rule_pct": 96.0, "model_pct": 95.0},
+        "importance": {"cost_8": 50.0, "slack": 30.0, "hour": 20.0},
+    }
+
+
+def run_on_batching(folder, monkeypatch, tmp_path, batching: dict | None) -> AppTest:
+    """Run the screen 'Batching' on the real router files and a hand-made batching.json (or none)."""
+    for name in ROUTER_FILES:
+        shutil.copy(folder / name, tmp_path / name)
+    if batching is not None:
+        (tmp_path / "batching.json").write_text(json.dumps(batching))
+    monkeypatch.setattr(src.contracts, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(src.contracts, "SAVED_DIR", tmp_path / "no saved copy")
+    return run_app("Batching")
+
+
+def test_batching_screen_shows_the_numbers_of_batching_json(folder, monkeypatch, tmp_path):
+    at = run_on_batching(folder, monkeypatch, tmp_path, hand_made_batching())
+    assert not at.exception and not at.error
+    shown = tiles(at)
+    assert shown["Saved by the batch model"]["value"] == "90"  # the model is the headline: 1,000 - 910
+    assert shown["Saved by the batch model"]["note"] == "▼ 9.0 % less than the baseline"
+    assert shown["CO2 from electricity"]["value"] == "4.1"
+    assert shown["CO2 from electricity"]["note"] == "▲ 2.5 % more than the baseline"  # an honest worse number stays red
+    assert shown["The model against the simple rule"]["value"] == "+1.11"
+    assert shown["The model against the simple rule"]["note"] == "not cheaper than the rule"
+    assert shown["The rule with a perfect forecast"]["value"] == "12.0"
+    assert "3.0 points" in shown["The rule with a perfect forecast"]["note"]
+    rows = bar_rows(at)
+    assert ("At once, one by one (baseline)", "1,000") in rows
+    assert ("Best hour, cheapest batch (simple rule)", "900") in rows
+    assert ("Best hour, the model picks the batch", "910") in rows
+    assert ("cost of a batch of 8", "50 %") in rows
+    text = page_text(at)
+    assert "do not add this saving to the router's saving" in text
+    assert "ssumed" in text
+
+
+def test_batching_screen_without_a_result_file_says_how_to_make_it(folder, monkeypatch, tmp_path):
+    at = run_on_batching(folder, monkeypatch, tmp_path, None)
+    assert not at.exception and not at.error
+    assert "python -m src.batch_model" in page_text(at)
+    assert not tiles(at)
+
+
+def test_batching_screen_warns_on_mock_grid_data(folder, monkeypatch, tmp_path):
+    at = run_on_batching(folder, monkeypatch, tmp_path, {**hand_made_batching(), "grid_is_mock": True})
+    assert not at.exception
+    assert any("MOCK" in block.value for block in at.error)
+
+
+def test_batching_tiles_equal_the_real_batching_json(pages):
+    path = src.contracts.batching_file()
+    if path is None:
+        pytest.skip("No batching.json. Run: python -m src.batch_model")
+    found = json.loads(path.read_text())
+    base, model = found["policies"][found["baseline"]], found["policies"][found["model"]]
+    shown = tiles(pages["Batching"])
+    assert number(shown["Saved by the batch model"]["value"]) == round(base["total_eur"] - model["total_eur"])
+    assert f"{(1 - model['total_eur'] / base['total_eur']) * 100:.1f} %" in shown["Saved by the batch model"]["note"]

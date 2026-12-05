@@ -10,6 +10,11 @@ The queue plays the result files again, like a film. It invents nothing and it d
 There are about 9,000 jobs for each of the four strategies, so the data is packed small:
 times are whole minutes, lengths are whole seconds, costs are whole steps of 1/10,000 EUR, CO2 is whole grams.
 
+Batching (a button of the film, off at the start): small jobs (1 GPU) that a strategy starts in the same slot,
+on cards next to each other of one server, form one batch. The batch model (src/batch_model.py) measured in its own
+test how much batching saves on top of picking good hours (batching.json). The film spreads that share of a strategy's
+cost over its jobs in batches. It is an ESTIMATE from another test: the film says so. The baseline never batches.
+
 The animation is in three small files next to this file: job_queue.html, job_queue.css and job_queue.js.
 """
 
@@ -23,6 +28,8 @@ from src.views import CLASS_LABELS, STRATEGY_LABELS
 
 BASELINE = "operational"  # the film compares every strategy with this one
 EUR_STEP = 1e-4           # a cost goes to the browser as a whole number of these steps
+BEST_HOUR_NO_BATCHES = "Best hour, no batches"  # the policy of batching.json that picks good hours but never batches
+MAX_BATCH_CUT = 0.5       # a job in a batch never saves more than this share of its own cost
 SLOT = pd.Timedelta(minutes=SLOT_MINUTES)
 MINUTE = pd.Timedelta(minutes=1)
 HERE = Path(__file__).parent
@@ -61,11 +68,72 @@ def whole(values: pd.Series) -> list[int]:
     return values.fillna(0).round().astype("int64").tolist()
 
 
+def batching_gain(batching: dict | None) -> float | None:
+    """Return the share of the cost that batching saves on top of picking good hours, in the batch model's own test.
+
+    `batching` is batching.json (src/batch_model.py). The share compares the model (or the rule, if the file has no
+    model) with the policy that picks good hours but never batches. Return None if the file is missing, is made from
+    mock grid data, or does not have these policies.
+    """
+    if not batching or batching.get("grid_is_mock"):
+        return None
+    policies = batching.get("policies", {})
+    lead = policies.get(batching.get("model")) or policies.get(batching.get("rule")) or {}
+    best_hour = policies.get(BEST_HOUR_NO_BATCHES, {}).get("total_eur")
+    if not best_hour or lead.get("total_eur") is None:
+        return None
+    return max(0.0, 1 - lead["total_eur"] / best_hour)
+
+
+def batch_blocks(rows: pd.DataFrame, k_gpus: np.ndarray, row_of_card: pd.Series) -> tuple[np.ndarray, np.ndarray]:
+    """Return (size, last) for each job of one strategy, in the order of `rows`.
+
+    A batch is two or more small jobs (1 GPU) that start in the same slot on one server, on cards in rows next to each
+    other. `size` is the number of jobs in the batch of the job (0 = not in a batch). `last` is True for the job in the
+    last row of its batch: the film leaves the small gap below that row only, so the batch is one block.
+    """
+    size, last = np.zeros(len(rows), dtype="int64"), np.zeros(len(rows), dtype=bool)
+    site = rows["site"].fillna("").to_numpy()
+    small = np.flatnonzero((k_gpus == 1) & (site != ""))
+    if len(small) == 0:
+        return size, last
+    server = rows["server"] if "server" in rows else rows["site"]  # a small test table may have no servers
+    part = pd.DataFrame({"job": small, "server": server.to_numpy()[small], "start": rows["start_ts"].to_numpy()[small],
+                         "row": [row_of_card.get(cards[0], -1) for cards in rows["cards"].to_numpy()[small]]})
+    part = part.sort_values(["server", "start", "row"], kind="stable")
+    new_block = part["server"].ne(part["server"].shift()) | part["start"].ne(part["start"].shift()) | part["row"].diff().ne(1)
+    block = new_block.cumsum()
+    block_size = part.groupby(block)["job"].transform("size").to_numpy()
+    in_batch = block_size >= 2
+    size[part["job"].to_numpy()[in_batch]] = block_size[in_batch]
+    ends_block = block.ne(block.shift(-1)).to_numpy()
+    last[part["job"].to_numpy()[in_batch & ends_block]] = True
+    return size, last
+
+
+def batch_cuts(eur: np.ndarray, co2_kg: np.ndarray, size: np.ndarray, gain: float) -> tuple[np.ndarray, np.ndarray]:
+    """Return (EUR saved, kg CO2 saved) for each job when its strategy batches.
+
+    The saving is `gain` x the cost of all jobs of the strategy. It is spread over the jobs in a batch, in proportion
+    to their cost, and never more than MAX_BATCH_CUT of the cost of a job. The CO2 of a job falls by the same share as
+    its cost: the saved start-up is energy.
+    """
+    eur, co2_kg = np.nan_to_num(eur), np.nan_to_num(co2_kg)
+    batched = size > 0
+    pool = eur[batched].sum()
+    if gain <= 0 or pool <= 0:
+        return np.zeros(len(eur)), np.zeros(len(eur))
+    cut = np.where(batched, np.minimum(eur * gain * eur.sum() / pool, MAX_BATCH_CUT * eur), 0.0)
+    share = np.divide(cut, eur, out=np.zeros(len(eur)), where=eur > 0)
+    return cut, co2_kg * share
+
+
 def strategy_film(rows: pd.DataFrame, jobs: pd.DataFrame, t0: pd.Timestamp, site_number: dict,
-                  row_of_card: pd.Series) -> dict | None:
+                  row_of_card: pd.Series, gain: float | None = None) -> dict | None:
     """Return the film of one strategy: where and when each job runs, and what it costs.
 
     `rows` has the placements of the strategy in the order of `jobs`.
+    With a `gain` (see batching_gain) the film also gets the batches of the strategy and what they save.
     Return None if a placement does not fit the fleet (a card that the fleet does not have, or a wrong number of cards).
     """
     site = rows["site"].map(site_number)
@@ -82,7 +150,7 @@ def strategy_film(rows: pd.DataFrame, jobs: pd.DataFrame, t0: pd.Timestamp, site
     card_rows = np.zeros(first_card[-1], dtype="int64")
     card_rows[first_card[cards.index.to_numpy()] + nth_card] = card_row.to_numpy()
 
-    return {
+    film = {
         "site": site.fillna(-1).astype("int64").tolist(),                    # the lane number. -1 = not placed
         "start": whole((rows["start_ts"] - t0) / MINUTE),                     # minutes after t0
         "seconds": whole((rows["end_ts"] - rows["start_ts"]).dt.total_seconds()),
@@ -91,6 +159,16 @@ def strategy_film(rows: pd.DataFrame, jobs: pd.DataFrame, t0: pd.Timestamp, site
         "co2_g": whole(rows["co2_kg"] * 1000),
         "late": np.flatnonzero(rows["fallback"].fillna(False).to_numpy(dtype=bool) & placed).tolist(),  # job numbers
     }
+    if gain is not None:
+        size, last = batch_blocks(rows, k_gpus, row_of_card)
+        eur_cut, co2_cut = batch_cuts(rows["total_eur"].to_numpy(float), rows["co2_kg"].to_numpy(float), size, gain)
+        film["batch"] = {
+            "size": size.tolist(),                      # the jobs in the batch of each job. 0 = not in a batch
+            "last": np.flatnonzero(last).tolist(),      # the jobs in the last row of their batch
+            "eur": whole(pd.Series(eur_cut / EUR_STEP)),  # what each job saves in a batch, in steps of EUR_STEP
+            "co2_g": whole(pd.Series(co2_cut * 1000)),
+        }
+    return film
 
 
 def grid_signals(slots: pd.DataFrame, zones: list[str], t0: pd.Timestamp, n_slots: int) -> tuple[list, list]:
@@ -106,12 +184,13 @@ def grid_signals(slots: pd.DataFrame, zones: list[str], t0: pd.Timestamp, n_slot
 
 
 def queue_data(jobs: pd.DataFrame, placements: pd.DataFrame, fleet: pd.DataFrame, sites: pd.DataFrame,
-               slots: pd.DataFrame, results: dict, colours: dict) -> dict | None:
+               slots: pd.DataFrame, results: dict, colours: dict, batching: dict | None = None) -> dict | None:
     """Return everything that the animation needs, as plain lists and numbers. Return None if there is nothing to play.
 
     The jobs are in the order in which they arrive. Every list of a strategy has one value for each job, in that order.
     `results` is results.json: the film reads its scale factor and its two mock flags.
-    `colours` has the colours of the bars: {"home", "moved"}.
+    `colours` has the colours of the bars: {"home", "moved"}, and "batch" for the button of batching.
+    `batching` is batching.json (or None): with it, every strategy but the baseline can batch (see batch_blocks).
     """
     jobs = jobs.sort_values(["submit_ts", "job"]).reset_index(drop=True)
     lanes, row_of_card = site_lanes(fleet, sites)
@@ -119,13 +198,14 @@ def queue_data(jobs: pd.DataFrame, placements: pd.DataFrame, fleet: pd.DataFrame
         return None
     t0 = jobs["submit_ts"].min()
     site_number = {lane["site"]: number for number, lane in enumerate(lanes)}
+    gain = batching_gain(batching)
 
     films = []
     for strategy in STRATEGIES:
         rows = placements[placements["strategy"] == strategy].drop_duplicates("job").set_index("job").reindex(jobs["job"])
         if rows["site"].isna().all():  # the result files do not have this strategy
             continue
-        film = strategy_film(rows, jobs, t0, site_number, row_of_card)
+        film = strategy_film(rows, jobs, t0, site_number, row_of_card, None if strategy == BASELINE else gain)
         if film is None:
             return None
         films.append({"key": strategy, "name": STRATEGY_LABELS.get(strategy, strategy), **film})
@@ -145,6 +225,8 @@ def queue_data(jobs: pd.DataFrame, placements: pd.DataFrame, fleet: pd.DataFrame
         "jobs_are_mock": bool(jobs["is_mock"].any() or results.get("jobs_are_mock")),
         "grid_is_mock": bool(slots.loc[in_film, "is_mock"].any() or results.get("slots_are_mock")),
         "scale": {"factor": float(scale["factor"]), "gpus": int(scale["real_cluster_gpus"])} if has_scale else None,
+        # The button of batching is only there if the batch model has a result.
+        "batching": {"gain": gain, "test_days": int(batching.get("test", {}).get("days", 0))} if gain is not None else None,
         "colours": colours,
         "lanes": [{**lane, "price": price[number], "carbon": carbon[number]} for number, lane in enumerate(lanes)],
         "classes": [CLASS_LABELS.get(name, name) for name in jobs["job_class"].unique()],

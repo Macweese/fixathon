@@ -212,3 +212,84 @@ def test_the_page_parts_are_there():
     assert set(parts) == {"html", "css", "js"}
     assert "export default function" in parts["js"]
     assert "innerHTML" not in parts["js"]  # a name from the data is never read as HTML
+
+
+# --- Batching ----------------------------------------------------------------------------------------
+def hand_made_batching(model_total: float = 980.0, mock: bool = False) -> dict:
+    """A batching.json where the model is 2 % cheaper than the policy that picks good hours but never batches."""
+    return {"grid_is_mock": mock, "test": {"days": 30}, "model": "M", "rule": "R",
+            "policies": {"Best hour, no batches": {"total_eur": 1000.0}, "M": {"total_eur": model_total}, "R": {"total_eur": 990.0}}}
+
+
+def test_batching_gain_is_the_share_the_batch_model_saved_on_top_of_good_hours():
+    assert job_queue.batching_gain(hand_made_batching()) == pytest.approx(0.02)
+    assert job_queue.batching_gain({**hand_made_batching(), "model": "not there"}) == pytest.approx(0.01)  # then the rule
+    assert job_queue.batching_gain(hand_made_batching(model_total=1100.0)) == 0.0  # never a negative saving
+    assert job_queue.batching_gain(hand_made_batching(mock=True)) is None          # mock data is never shown as a saving
+    assert job_queue.batching_gain(None) is None
+
+
+def batch_tables() -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
+    """Four small jobs on one server of site a with four cards. 'j1' and 'j2' start together on cards next to each
+    other, 'j3' starts with them but two rows away, 'j4' starts later. And 'big' needs two cards."""
+    fleet = pd.DataFrame({"card": [f"a-g{i}" for i in range(1, 6)], "site": "a", "card_type": "H100"})
+    row_of_card = pd.Series(range(5), index=fleet["card"])
+    start = [T0, T0, T0, T0 + pd.Timedelta(hours=1), T0]
+    rows = pd.DataFrame({"site": "a", "server": "a-s1", "start_ts": start,
+                         "cards": [("a-g2",), ("a-g1",), ("a-g4",), ("a-g3",), ("a-g5", "a-g3")],
+                         "total_eur": [1.0, 3.0, 2.0, 2.0, 5.0], "co2_kg": [0.4, 0.6, 0.2, 0.2, 1.0]},
+                        index=["j1", "j2", "j3", "j4", "big"])
+    return rows, np.array([1, 1, 1, 1, 2]), row_of_card
+
+
+def test_a_batch_is_small_jobs_that_start_together_on_cards_next_to_each_other():
+    rows, k_gpus, row_of_card = batch_tables()
+    size, last = job_queue.batch_blocks(rows, k_gpus, row_of_card)
+    assert size.tolist() == [2, 2, 0, 0, 0]       # j3 is not next to them, j4 starts later, 'big' is not small
+    assert last.tolist() == [True, False, False, False, False]  # j1 is on row 1, below j2 on row 0: the last row
+
+
+def test_the_batch_saving_is_the_gain_spread_over_the_jobs_in_batches():
+    rows, k_gpus, row_of_card = batch_tables()
+    size, _ = job_queue.batch_blocks(rows, k_gpus, row_of_card)
+    eur, co2 = rows["total_eur"].to_numpy(), rows["co2_kg"].to_numpy()
+    cut, co2_cut = job_queue.batch_cuts(eur, co2, size, gain=0.1)
+    assert cut.sum() == pytest.approx(0.1 * eur.sum())           # 10 % of all 13 EUR, from the two jobs in the batch
+    assert cut[2:].tolist() == [0.0, 0.0, 0.0]
+    assert cut[1] / cut[0] == pytest.approx(3.0)                 # in proportion to their cost
+    assert (co2_cut / co2)[:2] == pytest.approx(cut[:2] / eur[:2])  # the CO2 falls by the same share as the cost
+    capped, _ = job_queue.batch_cuts(eur, co2, size, gain=0.9)
+    assert (capped <= job_queue.MAX_BATCH_CUT * eur + 1e-12).all()  # a job never saves more than half its cost
+
+
+def test_with_batching_every_strategy_but_the_baseline_can_batch():
+    placements = small_placements()
+    placements.loc[placements["job"] == "second", ["site", "cards"]] = ["a", ("a-g3",)]  # 'second' and 'late' are small
+    film = small_film(placements=placements, batching=hand_made_batching())
+    assert film["batching"] == {"gain": pytest.approx(0.02), "test_days": 30}
+    ours, base = film["strategies"]
+    assert "batch" not in base
+    assert set(ours["batch"]) == {"size", "last", "eur", "co2_g"} and len(ours["batch"]["size"]) == 3
+    json.dumps(film, allow_nan=False)
+    assert small_film()["batching"] is None and "batch" not in small_film()["strategies"][0]  # no batching.json: no button
+
+
+def test_the_real_film_batches_with_the_saved_batch_result(saved):
+    jobs, results, _ = saved
+    path = src.contracts.batching_file()
+    if path is None:
+        pytest.skip("No batching.json. Run: python -m src.batch_model")
+    batching = json.loads(path.read_text())
+    folder = src.contracts.router_folder()
+    film = job_queue.queue_data(jobs, pd.read_parquet(folder / "placements.parquet"), src.contracts.load_fleet(),
+                                src.contracts.load_router_sites(), pd.read_parquet(folder / "slots.parquet"), results, COLOURS, batching)
+    gain = job_queue.batching_gain(batching)
+    for strategy in film["strategies"]:
+        if strategy["key"] == job_queue.BASELINE:
+            assert "batch" not in strategy
+            continue
+        size = np.array(strategy["batch"]["size"])
+        assert size.max() <= 8 and (size[size > 0] >= 2).all()       # a batch fits one server and has two jobs or more
+        assert (np.array(film["jobs"]["gpus"])[size > 0] == 1).all()  # only small jobs
+        saved_eur = sum(strategy["batch"]["eur"]) * film["eur_step"]
+        assert 0 < saved_eur <= gain * sum(strategy["eur"]) * film["eur_step"] + 0.5

@@ -12,6 +12,15 @@ import numpy as np
 FREE_BELOW_C = 8.0    # full free cooling below this outside temperature
 MECH_ABOVE_C = 18.0   # full mechanical cooling above this outside temperature
 
+# The model of the first design. The batch scheduler (src/scheduler.py) uses it with the sites in config/sites.csv.
+FREE_COOLING_C = 18.0  # ASSUMPTION: outside air is cold enough below this temperature
+PUE_PER_DEG = 0.01     # ASSUMPTION: PUE rises by 0.01 for each degree above it
+
+
+def pue(base_pue, temp_c):
+    """Return the PUE for a base value and an outside temperature (numbers or arrays). First design, batch scheduler."""
+    return base_pue + PUE_PER_DEG * np.clip(np.asarray(temp_c, dtype=float) - FREE_COOLING_C, 0, None)
+
 
 def pue_site(pue_free, pue_mech, temp_c):
     """Return the PUE of a site for an outside temperature in deg C (numbers or arrays)."""

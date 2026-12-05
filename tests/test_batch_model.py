@@ -72,3 +72,19 @@ def test_the_scheduler_loads_without_lightgbm():
     code = "import sys; sys.modules['lightgbm'] = None; import src.scheduler, src.cluster, src.batch_model"
     result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+
+
+def test_the_result_for_the_app_is_json_and_names_its_policies(trained):
+    import json
+
+    from src.batch_model import BASELINE_NAME, HINDSIGHT_NAME, MODEL_NAME, RULE_NAME, agreement, result
+
+    world, jobs, policy, table = trained
+    policies = {**S.POLICIES, MODEL_NAME: {"policy": policy}}
+    totals, sizes = S.compare(world, jobs, policies)
+    found = json.loads(json.dumps(result(world, world, jobs, totals, sizes, agreement(policy.model, table), policy.model)))
+    assert found["grid_is_mock"] and found["jobs_are_mock"]
+    assert {BASELINE_NAME, RULE_NAME, MODEL_NAME, HINDSIGHT_NAME} <= set(found["policies"])
+    assert found["policies"][RULE_NAME]["total_eur"] == totals.loc[RULE_NAME, "total_eur"]
+    assert set(found["batch_sizes"][RULE_NAME]) == {str(size) for size in range(1, 9)}
+    assert 0 < len(found["importance"]) <= 8 and found["jobs"] == len(jobs)

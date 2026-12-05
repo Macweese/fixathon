@@ -64,6 +64,7 @@ JOBS_PATH = DATA_DIR / "jobs.parquet"              # written by: python -m src.s
 PLACEMENTS_PATH = DATA_DIR / "placements.parquet"  # written by: python -m src.schedule
 RESULTS_PATH = DATA_DIR / "results.json"           # written by: python -m src.schedule
 CARBON_PRICE_PATH = DATA_DIR / "carbon_price.json"  # written by: python -m src.carbon_price
+BATCHING_PATH = DATA_DIR / "batching.json"          # written by: python -m src.batch_model (the app's screen "Batching")
 ROUTER_SITES_PATH = CONFIG_DIR / "router_sites.csv"
 FLEET_PATH = CONFIG_DIR / "fleet.csv"
 GPU_SPECS_PATH = CONFIG_DIR / "gpu_specs.csv"
@@ -248,6 +249,25 @@ def _load(path: Path, columns: list[str], name: str) -> pd.DataFrame:
     df = pd.read_parquet(path) if path.suffix == ".parquet" else pd.read_csv(path, comment="#")
     check_columns(df, columns, name)
     return df
+
+
+def batching_file() -> Path | None:
+    """Return the result file of the batch scheduler: your own run in data/, else the saved copy. None if there is none."""
+    for folder in (DATA_DIR, SAVED_DIR):
+        if (folder / BATCHING_PATH.name).exists():
+            return folder / BATCHING_PATH.name
+    return None
+
+
+def data_folder() -> Path | None:
+    """Return the folder with the hourly grid and the carbon forecast: your own build in data/, else saved_data/.
+
+    The batch scheduler (src/scheduler.py) reads these two files. Return None if no folder has both.
+    """
+    for folder in (DATA_DIR, SAVED_DIR):
+        if (folder / GRID_PATH.name).exists() and (folder / FORECAST_PATH.name).exists():
+            return folder
+    return None
 
 
 def router_folder() -> Path | None:
