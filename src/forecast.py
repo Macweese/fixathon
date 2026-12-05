@@ -25,7 +25,8 @@ from src.contracts import FORECAST_COLUMNS, FORECAST_PATH, load_grid
 
 DECISION_HOUR_UTC = 16        # measured: the API has the prices of the next day at this time (docs/research/L3.md)
 MARKET_TZ = "Europe/Berlin"   # all five zones use this market day
-LATENCY_H = 3                 # measured: a generation value comes to the API about 1.5 hours after its quarter-hour
+LATENCY_H = 3                 # measured: the hour that starts 3 hours before is the newest hour with complete
+                              # generation data on most days (docs/research/L3.md, finding 3)
 MIN_TRAIN_HOURS = 24 * 14     # do not forecast with less history than this
 
 FEATURES = [
@@ -107,16 +108,22 @@ def fit(train: pd.DataFrame):
     return lgb.LGBMRegressor(**MODEL_SETTINGS).fit(train[FEATURES], train["ci_actual"])
 
 
+def planned_days(features: pd.DataFrame) -> pd.DatetimeIndex:
+    """Return the decision times of the complete market days in `features`, oldest first.
+
+    The first and the last day of the table can be cut short. We forecast only complete market days.
+    """
+    hours_in_day = features.groupby("made_at").size()
+    return hours_in_day.index[hours_in_day.to_numpy() == hours_of_planned_day(hours_in_day.index)]
+
+
 def walk_forward(features: pd.DataFrame, days: int) -> pd.DataFrame:
     """Forecast each of the newest `days` market days of one zone, one day at a time.
 
     For each day, the model is trained on the hours that were known at the decision time.
     """
     parts = []
-    hours_in_day = features.groupby("made_at").size()
-    # The first and the last day of the table can be cut short. We forecast only complete market days.
-    full_days = hours_in_day.index[hours_in_day.to_numpy() == hours_of_planned_day(hours_in_day.index)]
-    for made_at in full_days[-days:]:
+    for made_at in planned_days(features)[-days:]:
         train = features[features.index <= made_at - pd.Timedelta(hours=LATENCY_H)]
         test = features[features["made_at"] == made_at]
         if train["ci_actual"].notna().sum() < MIN_TRAIN_HOURS:

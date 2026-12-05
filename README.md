@@ -57,6 +57,7 @@ python -m src.save_data
 | `app.py` | The app: inputs, the best site, charts, the replay results |
 | `src/build_grid.py` | Gets the real prices, generation and temperature. Calculates the carbon intensity. |
 | `src/forecast.py` | Forecasts the carbon intensity of the next day (LightGBM) |
+| `src/as_of_check.py` | Makes the forecast test again with the data as it was at each decision time (the API parameter `as_of`) |
 | `src/wear.py` | The hardware wear model: a table of failure rates, counted from the Titan GPU data |
 | `config/wear_table.csv` | The table of failure rates. `python -m src.wear` makes it again. |
 | `src/rank.py` | Ranks every site and start hour for one job |
