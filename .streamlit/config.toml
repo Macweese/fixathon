@@ -1,0 +1,44 @@
+# The look of the app. Streamlit reads this file when the app starts.
+# The page has a light theme and a dark theme. The browser of the visitor selects one of them.
+# The colours of the charts are in src/style.py.
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+baseRadius = "0.5rem"
+headingFontSizes = ["1.75rem", "1.375rem", "1.25rem"]
+headingFontWeights = [650, 600, 600]
+metricValueFontSize = "1.625rem"
+metricValueFontWeight = 600
+
+[theme.light]
+primaryColor = "#191919"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f4f4f3"
+textColor = "#191919"
+borderColor = "#e7e7e7"
+linkColor = "#1b64be"
+codeTextColor = "#191919"
+# A note box (st.info) is grey, not blue: the colours on the page belong to the data.
+blueBackgroundColor = "#f4f4f3"
+blueTextColor = "#191919"
+
+[theme.light.sidebar]
+backgroundColor = "#fafafa"
+secondaryBackgroundColor = "#efefee"
+
+[theme.dark]
+primaryColor = "#efefef"
+backgroundColor = "#191919"
+secondaryBackgroundColor = "#262626"
+textColor = "#efefef"
+borderColor = "#303030"
+linkColor = "#84b9f3"
+codeTextColor = "#efefef"
+blueBackgroundColor = "#262626"
+blueTextColor = "#efefef"
+
+[theme.dark.sidebar]
+backgroundColor = "#141414"
+secondaryBackgroundColor = "#262626"
