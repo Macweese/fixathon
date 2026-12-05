@@ -454,10 +454,8 @@ def run_all(jobs: pd.DataFrame, fleet: pd.DataFrame, sites: pd.DataFrame, specs:
 
 
 def main() -> None:
-    import argparse
     import dataclasses
     import json
-    import shutil
 
     from src.carbon_price import carbon_price
     from src.contracts import (
@@ -473,10 +471,6 @@ def main() -> None:
     )
     from src.jobs import read_trace_week, to_jobs
     from src.owners import balanced_homes
-
-    parser = argparse.ArgumentParser(description="Schedule the jobs of the demo week and write the files that the app reads.")
-    parser.add_argument("--save", action="store_true", help="also copy the files to saved_data/ (in Git), so the app starts without downloads")
-    args = parser.parse_args()
 
     fleet, sites, specs = load_fleet(), load_router_sites(), load_gpu_specs()
     slots = load_slots(SLOTS_PATH if SLOTS_PATH.exists() else SAVED_DIR / SLOTS_PATH.name)
@@ -496,10 +490,6 @@ def main() -> None:
     jobs.to_parquet(JOBS_PATH, index=False)
     placements.assign(cards=placements["cards"].map(list)).to_parquet(PLACEMENTS_PATH, index=False)
     RESULTS_PATH.write_text(json.dumps(results, indent=1, default=float))
-    if args.save:
-        for path in (SLOTS_PATH, JOBS_PATH, PLACEMENTS_PATH, RESULTS_PATH):
-            if path.parent != SAVED_DIR and path.exists():
-                shutil.copy(path, SAVED_DIR / path.name)
     print(summary(placements).round(2).to_string())
     print("Share of card-hours that are busy in the demo week:", {k: round(v, 3) for k, v in results["busy_share"].items()})
     print("Capacity impact:", results["capacity"])

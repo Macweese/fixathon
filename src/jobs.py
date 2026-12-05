@@ -6,8 +6,14 @@ Source: https://github.com/alibaba/clusterdata/tree/master/cluster-trace-gpu-v20
 (Weng et al., "MLaaS in the Wild", NSDI 2022). Cite the paper when you use the data.
 
 REAL (from the trace): which jobs there are, when they arrive, how long they run, how many GPUs
-they ask for, the card type they ran on and the GPU memory they used.
+they ask for and the card type they ran on.
+DERIVED (measured values of the trace + our rule): mem_gb, the GPU memory on each card. It comes
+from the sensor table with the rule of measured_gpu_memory(). It is not a direct measurement.
 ASSUMED (our rules, the constants below): job class, precision, home site, stay_local, deadline.
+
+This file does NOT write data/jobs.parquet. The scheduler writes it (python -m src.schedule).
+The scheduler calls to_jobs() and then sets the final home sites with the rule of src/owners.py.
+So the file has one writer, and it always fits to the placements.
 
 The three trace tables that we read:
     pai_job_table     one row per job: user, status, start_time (the time of submission)
@@ -71,6 +77,13 @@ MAX_GPUS = 8           # a job must fit in ONE server
 # type and drop those jobs.
 SPEC_CARD_OF_TRACE_TYPE = {"T4": "T4", "P100": "P100", "V100": "V100", "V100M32": "V100"}
 KNOWN_GPU_TYPES = list(SPEC_CARD_OF_TRACE_TYPE)
+# The memory of the real card of each trace type, in GB. A job cannot need more on one card.
+# Source: the NVIDIA data sheets of the T4, P100 and V100. The README of the trace does not give
+# the memory. "V100" is the V100 with 16 GB and "V100M32" the one with 32 GB.
+# ASSUMPTION: the P100 is the 16 GB card (NVIDIA also made one with 12 GB).
+# Checked on the trace week: a job on ONE card used at most 15.6 GB (T4), 15.9 GB (P100),
+# 15.5 GB (V100) and 30.1 GB (V100M32). That fits to these numbers.
+TRACE_CARD_MEM_GB = {"T4": 16.0, "P100": 16.0, "V100": 16.0, "V100M32": 32.0}
 
 # --- The trace files ----------------------------------------------------------------------------
 SOURCE = "https://aliopentrace.oss-cn-beijing.aliyuncs.com/v2020GPUTraces/"
@@ -96,6 +109,8 @@ SHA256 = {
 
 # --- Our tables ---------------------------------------------------------------------------------
 # trace_week: one row per trace job. gpu_mem_gb is empty (NaN) if the trace has no measurement.
+# gpu_mem_gb is DERIVED with the rule of measured_gpu_memory(). It can be above the memory of the
+# card (the rule can put too many instances on one card). to_jobs() cuts it at TRACE_CARD_MEM_GB.
 TRACE_COLUMNS = ["job", "user", "submit_ts", "trace_duration_h", "k_gpus", "trace_gpu_type", "gpu_mem_gb"]
 TRACE_WEEK_PATH = DATA_DIR / "trace_week.parquet"
 SAVED_TRACE_WEEK_PATH = SAVED_DIR / "trace_week.parquet"
@@ -239,7 +254,11 @@ def move_to_demo_week(jobs: pd.DataFrame, week_start: pd.Timestamp) -> pd.DataFr
 
 
 def measured_gpu_memory(sensors: pd.DataFrame, task_table: pd.DataFrame, jobs: pd.DataFrame) -> pd.Series:
-    """Return the measured GPU memory that each job needs on one card, in GB. Indexed by job.
+    """Return the GPU memory that each job needs on one card, in GB. Indexed by job.
+
+    DERIVED, not measured: the trace measures the memory of an instance, not of a card. We turn
+    it into "memory on one card" with the rule below. Rule 1 can give more than a real card has
+    (10 instances of 10.4 GB on 2.5 GPUs give 41.6 GB). to_jobs() cuts such a value at the card.
 
     The sensor table has the largest GPU memory of each instance, summed over the GPUs of the instance.
     The job table wants the memory on ONE card. Our rule (the larger of two numbers):
@@ -296,7 +315,8 @@ def build_trace_week(verbose: bool = True) -> pd.DataFrame:
     week = week.sort_values(["submit_ts", "job"]).reset_index(drop=True)[TRACE_COLUMNS]
     say(f"Week: {len(week)} jobs, {week['user'].nunique()} users, "
         f"{(week['k_gpus'] * week['trace_duration_h']).sum():.0f} GPU hours on the cards of the trace.")
-    say(f"  measured GPU memory: {week['gpu_mem_gb'].notna().sum()} jobs. No measurement: {week['gpu_mem_gb'].isna().sum()} jobs.")
+    say(f"  GPU memory from the sensor table (with our rule): {week['gpu_mem_gb'].notna().sum()} jobs. "
+        f"No measurement: {week['gpu_mem_gb'].isna().sum()} jobs.")
 
     TRACE_WEEK_PATH.parent.mkdir(parents=True, exist_ok=True)
     week.to_parquet(TRACE_WEEK_PATH, index=False)
@@ -376,40 +396,33 @@ def deadlines(job_class: pd.Series, submit_ts: pd.Series, trace_duration_h: pd.S
     return submit_ts + pd.to_timedelta(milliseconds, unit="ms")
 
 
-def home_sites(trace: pd.DataFrame, fleet: pd.DataFrame, seed: int = 0, home_fits_jobs: bool = False) -> np.ndarray:
+def home_sites(trace: pd.DataFrame, fleet: pd.DataFrame, seed: int = 0) -> np.ndarray:
     """Give each user one home site (ASSUMPTION). The chance of a site is its share of the cards.
 
     All jobs of a user get the same site, because the site comes from a hash of the user name.
-    With home_fits_jobs = True, a user only gets a site that has a server with enough cards for
-    the largest job of the user in `trace`. So call this on the whole week, not on a sample.
+    This plain rule does not look at the size of the jobs. So a job can need more cards than the
+    largest server at its home site has. The scheduler does not keep this column: it sets the
+    home sites again with the rule of src/owners.py, which looks at what fits.
     """
     cards_at_site = fleet.groupby("site").size().sort_index()
-    numbers = stable_uniform(trace["user"], f"{seed}:home")
-    if not home_fits_jobs:
-        return pick(numbers, cards_at_site.to_dict())
-    largest_server = fleet.groupby("site")["n_gpus"].max().sort_index()
-    largest_job = trace.groupby("user")["k_gpus"].transform("max").to_numpy()
-    home = np.full(len(trace), "", dtype=object)
-    for k in np.unique(largest_job):  # a loop over a few job sizes, not over jobs
-        sites = cards_at_site[largest_server >= k]
-        if sites.empty:
-            raise ValueError(f"No site has a server with {k} cards, but a job needs {k} cards.")
-        home[largest_job == k] = pick(numbers[largest_job == k], sites.to_dict())
-    return home
+    return pick(stable_uniform(trace["user"], f"{seed}:home"), cards_at_site.to_dict())
 
 
-def to_jobs(trace: pd.DataFrame, specs: pd.DataFrame, fleet: pd.DataFrame, seed: int = 0,
-            home_fits_jobs: bool = False) -> pd.DataFrame:
+def to_jobs(trace: pd.DataFrame, specs: pd.DataFrame, fleet: pd.DataFrame, seed: int = 0) -> pd.DataFrame:
     """Turn the trace week into the job table (JOB_COLUMNS, plus trace_duration_h and trace_gpu_type).
 
     `specs` is the GPU spec table and `fleet` the fleet table of src/contracts.py.
     The class, precision, home site, stay_local and deadline are ASSUMPTIONS (see the top of the file).
     Each rule uses a hash of the job or user name and `seed`, so the result is always the same.
     In the result, trace_gpu_type is the name of the card in the spec table ("V100M32" becomes "V100").
-    `home_fits_jobs`: see home_sites. False is the plain rule: then a job can need more cards than
-    the largest server at its home site has.
+    home_site is the plain rule of home_sites(). The scheduler (src/schedule.py) replaces it before
+    it saves data/jobs.parquet. This function saves nothing.
     """
     spec = specs.set_index("card_type")
+    # Memory of the real card that each job ran on. We look it up BEFORE the type gets the name of
+    # its spec row: "V100" (16 GB) and "V100M32" (32 GB) share one spec row.
+    # A card type that is not in TRACE_CARD_MEM_GB (only in tests) uses the memory of its spec row.
+    real_card_gb = trace["trace_gpu_type"].map(TRACE_CARD_MEM_GB)
     trace = trace.assign(trace_gpu_type=trace["trace_gpu_type"].replace(SPEC_CARD_OF_TRACE_TYPE))
     missing = sorted(set(trace["trace_gpu_type"]) - set(spec.index))
     if missing:
@@ -425,9 +438,10 @@ def to_jobs(trace: pd.DataFrame, specs: pd.DataFrame, fleet: pd.DataFrame, seed:
         rows = speed_column == column
         speed[rows] = trace.loc[rows, "trace_gpu_type"].map(spec[column])
 
-    # Memory on each card: the measured value. If the trace has none, the memory of the trace card.
-    # That is an upper bound: the job fitted on that card. A measured value cannot be above it either.
-    card_gb = trace["trace_gpu_type"].map(spec["mem_gb"]).astype(float)
+    # Memory on each card: the value that we derived from the sensor table (see measured_gpu_memory).
+    # If the trace has none: the memory of the real trace card. That is an upper bound, because the
+    # job fitted on that card. A derived value above the real card is wrong, so we cut it there too.
+    card_gb = real_card_gb.fillna(trace["trace_gpu_type"].map(spec["mem_gb"])).astype(float)
     mem_gb = trace["gpu_mem_gb"].fillna(card_gb).clip(upper=card_gb)
 
     # stay_local: a share of the users, again by a hash of the user name.
@@ -442,7 +456,7 @@ def to_jobs(trace: pd.DataFrame, specs: pd.DataFrame, fleet: pd.DataFrame, seed:
         "precision": pick_precision(trace, spec["precisions"], seed),
         "submit_ts": trace["submit_ts"],
         "deadline_ts": deadlines(job_class, trace["submit_ts"], trace["trace_duration_h"]),
-        "home_site": home_sites(trace, fleet, seed, home_fits_jobs),
+        "home_site": home_sites(trace, fleet, seed),
         "stay_local": stay_local,
         "is_mock": False,
         "trace_duration_h": trace["trace_duration_h"],
@@ -495,33 +509,25 @@ def mock_jobs(n: int, sites, seed: int = 0) -> pd.DataFrame:
 
 
 def main() -> None:
-    """Build data/trace_week.parquet. Also build data/jobs.parquet if the spec and fleet tables exist."""
+    """Build data/trace_week.parquet and print a short summary of the job table.
+
+    This does NOT write data/jobs.parquet. Only the scheduler writes that file (python -m src.schedule),
+    because the scheduler sets the final home sites. Two writers gave two different files before.
+    """
     trace = read_trace_week(rebuild=True)
+    print(f"NOT written here: {JOBS_PATH}. The scheduler writes it. Run: python -m src.schedule")
     if not (GPU_SPECS_PATH.exists() and FLEET_PATH.exists()):
-        print(f"NOT written: {JOBS_PATH}. It needs {GPU_SPECS_PATH.name} and {FLEET_PATH.name} in config/.")
+        print(f"No summary of the job table. It needs {GPU_SPECS_PATH.name} and {FLEET_PATH.name} in config/.")
         return
     jobs = to_jobs(trace, load_gpu_specs(), load_fleet())
-    jobs.to_parquet(JOBS_PATH, index=False)
-    print(f"Saved {JOBS_PATH}: {len(jobs)} jobs, {(jobs['k_gpus'] * jobs['work_h100_h']).sum():.0f} H100 GPU hours.")
+    print(f"Job table (not saved): {len(jobs)} jobs, {(jobs['k_gpus'] * jobs['work_h100_h']).sum():.0f} H100 GPU hours.")
     print(f"  memory: {int(trace['gpu_mem_gb'].isna().sum())} jobs have no measurement and get the memory of their "
           f"trace card (an upper bound). {int((trace['gpu_mem_gb'].to_numpy() > jobs['mem_gb'].to_numpy()).sum())} "
-          "measured values were above the card memory and are cut to it.")
+          "derived values were above the memory of the real trace card and are cut to it.")
     print("  job classes:", jobs["job_class"].value_counts().to_dict())
     print("  precision:", jobs["precision"].value_counts().to_dict())
     print(f"  stay_local: {jobs['stay_local'].mean():.1%} of the jobs.")
-    print("  Home sites. A few users send most of the jobs, so the work of a site does not follow its cards:")
-    fleet = load_fleet()
-    largest_server = jobs["home_site"].map(fleet.groupby("site")["n_gpus"].max())
-    sites = pd.DataFrame({
-        "cards": fleet.groupby("site").size(),
-        "users": trace["user"].groupby(jobs["home_site"].to_numpy()).nunique(),
-        "jobs": jobs.groupby("home_site").size(),
-        "h100_gpu_hours": (jobs["k_gpus"] * jobs["work_h100_h"]).groupby(jobs["home_site"]).sum().round(0),
-        "jobs_too_big_for_home": (jobs["k_gpus"] > largest_server).groupby(jobs["home_site"]).sum(),
-    })
-    print(sites.fillna(0).astype(int).to_string())
-    print("  jobs_too_big_for_home: the job needs more cards than the largest server at its home site has.")
-    print("  To give each user a home site that fits their jobs: to_jobs(..., home_fits_jobs=True).")
+    print("  Home sites are not shown here. The scheduler sets them (src/owners.py).")
 
 
 if __name__ == "__main__":

@@ -83,11 +83,11 @@ def test_model_learns_a_link_between_price_and_carbon():
 
 
 def test_the_code_of_the_app_loads_without_lightgbm():
-    """The app imports these files to show a saved forecast. It trains no model.
+    """These files must load on a computer with no LightGBM. They train no model when they load.
 
     On a Mac, LightGBM does not load without the library "libomp". The app must start there too.
     So no file may import LightGBM at the top: only the function that trains a model imports it.
     """
-    code = "import sys; sys.modules['lightgbm'] = None; import src.forecast, src.replay, src.rank, src.advice, src.mock"
+    code = "import sys; sys.modules['lightgbm'] = None; import src.forecast, src.as_of_check, src.mock"
     result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr

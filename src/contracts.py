@@ -6,7 +6,7 @@ function signatures. If you change a name here, tell the team: other code is bui
 The file has three parts:
 1. Paths.
 2. The idle-GPU router (the new design): tables, constants, small shared formulas, signatures.
-3. The old design (a ranker for five sites). It stays until src/rank.py and src/replay.py are deleted.
+3. Names of the first design that the hourly grid table, the carbon forecast and the Titan wear table still use.
 """
 
 from dataclasses import dataclass
@@ -60,7 +60,7 @@ DEMO_END = pd.Timestamp("2026-11-30 00:00", tz="UTC")    # not included
 
 # --- Files -----------------------------------------------------------------------------------
 SLOTS_PATH = DATA_DIR / "slots.parquet"            # written by: python -m src.build_grid --slots
-JOBS_PATH = DATA_DIR / "jobs.parquet"              # written by: python -m src.jobs
+JOBS_PATH = DATA_DIR / "jobs.parquet"              # written by: python -m src.schedule (it gives each job its home site)
 PLACEMENTS_PATH = DATA_DIR / "placements.parquet"  # written by: python -m src.schedule
 RESULTS_PATH = DATA_DIR / "results.json"           # written by: python -m src.schedule
 CARBON_PRICE_PATH = DATA_DIR / "carbon_price.json"  # written by: python -m src.carbon_price
@@ -331,7 +331,8 @@ def load_placements(path: Path = PLACEMENTS_PATH) -> pd.DataFrame:
 
 
 # =============================================================================================
-# Part 3: the old design. Do not use it in new code.
+# Part 3: names of the first design. The hourly grid table, the carbon forecast and the Titan wear table still use them.
+# Do not use them in new code.
 # =============================================================================================
 
 # Zone ids are the ids of the Rebase Grid API.
@@ -344,29 +345,6 @@ GRID_COLUMNS = ["ts", "zone", "price_eur_mwh", "ci_g_kwh", "temp_c", "is_mock"]
 FORECAST_COLUMNS = ["ts", "zone", "price_eur_mwh", "ci_g_kwh", "horizon_h", "is_mock"]
 
 SITES_COLUMNS = ["zone", "city", "lat", "lon", "base_pue", "fleet_age_years", "capacity_kw"]
-
-# The result of rank(): one row for each site and start hour, best score first.
-RANK_COLUMNS = ["zone", "start_ts", "cost_eur", "co2_kg", "wear_eur", "wear_kg_co2e", "score"]
-
-
-@dataclass(frozen=True)
-class Job:
-    """A compute job that a customer wants to run."""
-
-    power_kw: float              # IT power of the job
-    duration_h: int              # whole hours
-    earliest_start: pd.Timestamp  # UTC
-    deadline: pd.Timestamp        # UTC; the job must be finished at this time
-
-
-@dataclass(frozen=True)
-class Weights:
-    """How important each factor is. Only the ratio between them matters."""
-
-    price: float = 1.0
-    carbon: float = 1.0
-    wear: float = 1.0
-
 
 def check_columns(df: pd.DataFrame, columns: list[str], name: str) -> None:
     """Stop with a clear message if a table does not have the agreed columns."""
@@ -387,17 +365,6 @@ def load_forecast(path: Path = FORECAST_PATH) -> pd.DataFrame:
     df = pd.read_parquet(path)
     check_columns(df, FORECAST_COLUMNS, "forecast table")
     return df
-
-
-def data_folder() -> Path | None:
-    """Return the folder that the app reads: your own build in data/, else the saved copy in saved_data/.
-
-    Return None if no folder has the grid file and the forecast file. Then the app uses mock data.
-    """
-    for folder in (DATA_DIR, SAVED_DIR):
-        if (folder / GRID_PATH.name).exists() and (folder / FORECAST_PATH.name).exists():
-            return folder
-    return None
 
 
 def load_sites(path: Path = SITES_PATH) -> pd.DataFrame:

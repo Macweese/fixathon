@@ -307,24 +307,42 @@ def test_home_sites_follow_the_number_of_cards_and_stay_local_is_about_ten_perce
         assert shares[job_class] == pytest.approx(share, abs=0.03)
 
 
-def test_home_fits_jobs_gives_users_with_large_jobs_a_site_with_a_large_server():
-    fleet = make_fleet({"big": 16, "rigs": 24})
-    fleet.loc[fleet["site"] == "rigs", "n_gpus"] = 2  # the largest server at "rigs" has 2 cards
-    fleet.loc[fleet["site"] == "big", "n_gpus"] = 4   # a server with 4 cards is just large enough for 4
-    trace = make_trace(600, n_users=300)
-    trace["k_gpus"] = np.where(trace["user"].isin([f"user{i}" for i in range(100)]), 4, 1)
-    trace.loc[0, "k_gpus"] = 1  # user0 has a small job and a large job: the large one decides
-    plain = j.to_jobs(trace, SPECS, fleet)
-    assert ((plain["k_gpus"] == 4) & (plain["home_site"] == "rigs")).any()  # the plain rule does not look at the size
-    fitted = j.to_jobs(trace, SPECS, fleet, home_fits_jobs=True)
-    large_user = trace["user"].isin([f"user{i}" for i in range(100)]).to_numpy()
-    assert set(fitted.loc[large_user, "home_site"]) == {"big"}
-    assert set(fitted.loc[~large_user, "home_site"]) == {"big", "rigs"}
-    assert (fitted.loc[~large_user, "home_site"] == plain.loc[~large_user, "home_site"]).all()
-    assert fitted.assign(user=trace["user"]).groupby("user")["home_site"].nunique().max() == 1
-    trace.loc[5, "k_gpus"] = 16  # no server has 16 cards
-    with pytest.raises(ValueError, match="16"):
-        j.to_jobs(trace, SPECS, fleet, home_fits_jobs=True)
+def test_memory_is_cut_at_the_real_trace_card_and_not_at_the_spec_row():
+    # The spec table has ONE V100 row with 32 GB. But the trace type "V100" is the 16 GB card.
+    # So a V100 job can need at most 16 GB. Only a V100M32 job can need up to 32 GB.
+    assert SPECS.set_index("card_type").loc["V100", "mem_gb"] == 32.0
+    trace = make_trace(5)
+    trace["trace_gpu_type"] = ["V100", "V100M32", "V100", "V100M32", "V100"]
+    trace["gpu_mem_gb"] = [41.6, 41.6, np.nan, 10.4, 17.4]
+    jobs = j.to_jobs(trace, SPECS, FLEET)
+    assert jobs["mem_gb"].tolist() == [16.0, 32.0, 16.0, 10.4, 16.0]
+    assert set(jobs["trace_gpu_type"]) == {"V100"}  # both types still use the V100 row for the speed
+
+
+def test_every_known_trace_card_has_a_real_memory():
+    assert set(j.TRACE_CARD_MEM_GB) == set(j.KNOWN_GPU_TYPES)
+    assert j.TRACE_CARD_MEM_GB["V100"] == 16.0 and j.TRACE_CARD_MEM_GB["V100M32"] == 32.0
+
+
+def test_main_does_not_write_the_job_table(tmp_path, monkeypatch, capsys):
+    # data/jobs.parquet has ONE writer: the scheduler. It sets the final home sites.
+    # If src.jobs wrote the file too, it would no longer fit to the placements.
+    written = []
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", lambda self, path, **kwargs: written.append(str(path)))
+    monkeypatch.setattr(j, "read_trace_week", lambda rebuild=False: make_trace(40))
+    monkeypatch.setattr(j, "load_gpu_specs", lambda: SPECS)
+    monkeypatch.setattr(j, "load_fleet", lambda: FLEET)
+    for name in ("GPU_SPECS_PATH", "FLEET_PATH"):
+        path = tmp_path / f"{name}.csv"
+        path.write_text("here")
+        monkeypatch.setattr(j, name, path)
+    monkeypatch.setattr(j, "JOBS_PATH", tmp_path / "jobs.parquet")
+    j.main()
+    assert written == []  # the trace week is faked here, so main() must save nothing at all
+    assert not (tmp_path / "jobs.parquet").exists()
+    output = capsys.readouterr().out
+    assert "NOT written" in output and "src.schedule" in output
+    assert "40 jobs" in output  # the summary is still printed
 
 
 def test_a_job_can_run_on_the_card_type_of_the_trace():
@@ -409,3 +427,14 @@ def test_saved_trace_week_obeys_the_filters():
     assert set(week["trace_gpu_type"]) <= set(j.KNOWN_GPU_TYPES)
     assert set(week["submit_ts"].dt.day_name()) == {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
     assert (week["gpu_mem_gb"].dropna() >= 0).all()
+
+
+@pytest.mark.skipif(not (j.SAVED_TRACE_WEEK_PATH.exists() and c.GPU_SPECS_PATH.exists() and c.FLEET_PATH.exists()),
+                    reason="saved_data/trace_week.parquet or the config tables are not there")
+def test_no_job_of_the_saved_week_needs_more_memory_than_its_real_trace_card_has():
+    week = pd.read_parquet(j.SAVED_TRACE_WEEK_PATH)
+    jobs = j.to_jobs(week, c.load_gpu_specs(), c.load_fleet())
+    assert list(jobs["job"]) == list(week["job"])  # same order, so we can compare row by row
+    real_card_gb = week["trace_gpu_type"].map(j.TRACE_CARD_MEM_GB).to_numpy()
+    assert (jobs["mem_gb"].to_numpy() <= real_card_gb).all()
+    assert (jobs["mem_gb"] >= 0).all()  # the sensor table has jobs with 0 GB, so 0 is allowed
