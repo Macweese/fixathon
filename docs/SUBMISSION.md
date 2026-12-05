@@ -60,7 +60,7 @@ This is a proposal. Change it if the team does not agree.
 | 11:00 to 13:00 | Go to the experts. Show the app. Ask the questions below. Write the answers down. | All |
 | 13:00 | Lunch. Decide which feedback goes into the deck. **From now on: text changes only. No new code.** | All |
 | 13:30 | Final text of the deck and of the voice for the video. | Person 2 |
-| 14:00 | Record the video. Three attempts are enough. | Person 1 |
+| 14:00 | Record the video. Three attempts are enough. If they fail, use the draft (see "How to record the video"). | Person 1 |
 | 14:30 | Put the video into slide 4. Set the sharing of the deck and of the video. Open every link in a private browser window. | Person 3 |
 | 15:00 | Fill in the form. | Person 3 |
 | 15:30 | The form must be sent. We keep 30 minutes as a reserve. | Person 3 |
@@ -91,6 +91,13 @@ This copy was not tested in Google Slides. After step 4, look at every slide: is
 4. Say the text and do the clicks. The text and the clicks are in [PITCH.md](PITCH.md).
 5. Stop before 60 seconds. A video that is longer than 60 seconds breaks the rule.
 6. Play the video. Can you hear every word? If not, record again.
+
+**A draft of the video is in the repository:** [video/demo_draft_computer_voice.mp4](video/demo_draft_computer_voice.mp4). It is 58 seconds long. A program did the clicks of [PITCH.md](PITCH.md) in the real app, with the saved data. A computer voice says the text. The voice is "kristin" of the free program Piper. Its model card says that the recordings are in the public domain.
+
+- Look at the draft before you record. It shows the clicks and the speed.
+- Your own voice is better than a computer voice. Record your own video if you can.
+- If there is no time, hand in the draft. The rules ask for a video of 45 to 60 seconds with a voice that explains the prototype. They do not say that the voice must be a person. We did not ask the organisers about this.
+- Before you use the draft, play it one time with sound. Nobody in the team has listened to it yet.
 
 ## How to put the video into slide 4
 

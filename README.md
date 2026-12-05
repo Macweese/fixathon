@@ -65,6 +65,7 @@ python -m src.save_data
 | `docs/DATA_NOTES.md` | What we checked about the data, and its limits |
 | `docs/research/` | The findings and open risks for each long job |
 | `docs/deck/` | A PowerPoint copy of the pitch deck. [docs/SUBMISSION.md](docs/SUBMISSION.md) says how to make the Google Slides deck. |
+| `docs/video/` | A draft of the demo video, with a computer voice. [docs/SUBMISSION.md](docs/SUBMISSION.md) says how to record our own video. |
 
 Run the tests:
 
