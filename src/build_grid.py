@@ -24,9 +24,15 @@ MIX_PATH = DATA_DIR / "mix.parquet"
 MIN_SHARE_OF_NORMAL = 0.3
 
 
-def load_emission_factors() -> pd.DataFrame:
-    """Return the emission factor table, indexed by fuel name."""
-    return pd.read_csv(EMISSION_FACTORS_PATH, comment="#").set_index("fuel")
+def load_emission_factors(zone: str | None = None) -> pd.DataFrame:
+    """Return the emission factor table for one zone, indexed by fuel name.
+
+    Most rows are for all zones. A row with the id of `zone` replaces the row for all zones.
+    """
+    table = pd.read_csv(EMISSION_FACTORS_PATH, comment="#")
+    table = table[table["zone"].isin(["all", zone])]
+    own_zone_last = table.sort_values("zone", key=lambda zones: zones != "all", kind="stable")
+    return own_zone_last.drop_duplicates("fuel", keep="last").set_index("fuel")
 
 
 def generation_by_fuel(zone: str, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
@@ -55,7 +61,6 @@ def build(days: int, end: pd.Timestamp | None = None) -> tuple[pd.DataFrame, pd.
     end = (end or pd.Timestamp.now(tz="UTC").floor("D")) - pd.Timedelta(hours=1)  # last full day
     start = end.floor("D") - pd.Timedelta(days=days - 1)
     hours = pd.date_range(start, end, freq="h")
-    factors = load_emission_factors()
     sites = load_sites().set_index("zone")
 
     grid_parts, mix_parts = [], []
@@ -68,7 +73,7 @@ def build(days: int, end: pd.Timestamp | None = None) -> tuple[pd.DataFrame, pd.
             {
                 "zone": zone,
                 "price_eur_mwh": price.reindex(hours),
-                "ci_g_kwh": carbon_intensity(generation, factors).reindex(hours),
+                "ci_g_kwh": carbon_intensity(generation, load_emission_factors(zone)).reindex(hours),
                 "temp_c": temp.reindex(hours),
                 "is_mock": False,
             },
@@ -97,9 +102,10 @@ def report(grid: pd.DataFrame) -> pd.DataFrame:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--days", type=int, default=90)
+    parser.add_argument("--end", help="first day that is NOT read, for example 2026-12-04. The default is today.")
     args = parser.parse_args()
 
-    grid, mix = build(args.days)
+    grid, mix = build(args.days, pd.Timestamp(args.end, tz="UTC") if args.end else None)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     grid.to_parquet(GRID_PATH, index=False)
     mix.to_parquet(MIX_PATH, index=False)

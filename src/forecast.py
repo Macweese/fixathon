@@ -3,9 +3,10 @@
 Run:  python -m src.forecast --days 30
 
 How the plan for "tomorrow" is made:
-- Each day at 13:00 UTC we plan the next market day (midnight to midnight, Central European time).
-- At that time the day-ahead PRICES of the next day are public (the auction closes at 12:00 CET).
-  So we do not forecast the price. We read it.
+- Each day at 16:00 UTC we plan the next market day (midnight to midnight, Central European time).
+- At that time the day-ahead PRICES of the next day are in the Rebase Grid API. So we do not
+  forecast the price. We read it. (At 13:00 UTC the prices were there on only half of the days:
+  see docs/research/L3.md.)
 - The CARBON INTENSITY of the next day is not known. This file forecasts it.
 - The newest carbon data is LATENCY_H hours old when we make the forecast.
 
@@ -16,16 +17,16 @@ were known at the decision time of that day. It never sees the future.
 
 import argparse
 
-import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
 from src.baseline import mae
 from src.contracts import FORECAST_COLUMNS, FORECAST_PATH, load_grid
 
-DECISION_HOUR_UTC = 13
+DECISION_HOUR_UTC = 16        # measured: the API has the prices of the next day at this time (docs/research/L3.md)
 MARKET_TZ = "Europe/Berlin"   # all five zones use this market day
-LATENCY_H = 2
+LATENCY_H = 3                 # measured: the hour that starts 3 hours before is the newest hour with complete
+                              # generation data on most days (docs/research/L3.md, finding 3)
 MIN_TRAIN_HOURS = 24 * 14     # do not forecast with less history than this
 
 FEATURES = [
@@ -46,9 +47,19 @@ MODEL_SETTINGS = {"n_estimators": 200, "learning_rate": 0.05, "num_leaves": 8, "
 
 
 def decision_time(ts: pd.DatetimeIndex) -> pd.DatetimeIndex:
-    """Return the time at which the plan for each hour `ts` is made: 13:00 UTC on the day before."""
+    """Return the time at which the plan for each hour `ts` is made: DECISION_HOUR_UTC on the day before."""
     local_day = ts.tz_convert(MARKET_TZ).tz_localize(None).normalize()
     return (local_day - pd.Timedelta(days=1)).tz_localize("UTC") + pd.Timedelta(hours=DECISION_HOUR_UTC)
+
+
+def hours_of_planned_day(made_at: pd.DatetimeIndex) -> np.ndarray:
+    """Return how many hours the market day has that is planned at each decision time.
+
+    This is 24, but 23 or 25 on the two days of the year when the clocks change.
+    """
+    day = (made_at - pd.Timedelta(hours=DECISION_HOUR_UTC)).tz_localize(None) + pd.Timedelta(days=1)  # local midnight
+    start, end = day.tz_localize(MARKET_TZ), (day + pd.Timedelta(days=1)).tz_localize(MARKET_TZ)
+    return ((end - start) / pd.Timedelta(hours=1)).astype(int).to_numpy()
 
 
 def zone_features(zone_grid: pd.DataFrame) -> pd.DataFrame:
@@ -87,10 +98,23 @@ def zone_features(zone_grid: pd.DataFrame) -> pd.DataFrame:
     return out.rename_axis("ts")
 
 
-def fit(train: pd.DataFrame) -> lgb.LGBMRegressor:
-    """Train one model on the rows of `train` that have a target value."""
+def fit(train: pd.DataFrame):
+    """Train one LightGBM model on the rows of `train` that have a target value. Return the model."""
+    # LightGBM is imported here, and not at the top of the file. The app imports this file to read a saved
+    # forecast. It must start on a computer where LightGBM does not load (on a Mac, LightGBM needs "libomp").
+    import lightgbm as lgb
+
     train = train.dropna(subset=["ci_actual"])
     return lgb.LGBMRegressor(**MODEL_SETTINGS).fit(train[FEATURES], train["ci_actual"])
+
+
+def planned_days(features: pd.DataFrame) -> pd.DatetimeIndex:
+    """Return the decision times of the complete market days in `features`, oldest first.
+
+    The first and the last day of the table can be cut short. We forecast only complete market days.
+    """
+    hours_in_day = features.groupby("made_at").size()
+    return hours_in_day.index[hours_in_day.to_numpy() == hours_of_planned_day(hours_in_day.index)]
 
 
 def walk_forward(features: pd.DataFrame, days: int) -> pd.DataFrame:
@@ -99,7 +123,7 @@ def walk_forward(features: pd.DataFrame, days: int) -> pd.DataFrame:
     For each day, the model is trained on the hours that were known at the decision time.
     """
     parts = []
-    for made_at in np.sort(features["made_at"].unique())[-days:]:
+    for made_at in planned_days(features)[-days:]:
         train = features[features.index <= made_at - pd.Timedelta(hours=LATENCY_H)]
         test = features[features["made_at"] == made_at]
         if train["ci_actual"].notna().sum() < MIN_TRAIN_HOURS:

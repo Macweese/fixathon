@@ -6,7 +6,7 @@ from src.baseline import mae, persistence_forecast
 from src.contracts import FORECAST_COLUMNS, GRID_COLUMNS, RANK_COLUMNS, ZONES, Job, Weights, load_sites
 from src.mock import make_mock_forecast, make_mock_grid
 from src.pue import pue
-from src.rank import _window_sums, candidates, rank, wear_v0
+from src.rank import _scale, _window_sums, candidates, has_room, rank, score, wear_v0
 
 
 def _tiny_frame():
@@ -69,6 +69,45 @@ def test_rank_follows_the_weights():
     assert list(cheapest.columns) == RANK_COLUMNS
     assert cheapest.iloc[0]["zone"] == "B"
     assert greenest.iloc[0]["zone"] == "A"
+
+
+def test_scale_gives_0_to_1_and_ignores_rounding_noise():
+    assert _scale(pd.Series([10.0, 20.0, 15.0])).tolist() == [0.0, 1.0, 0.5]
+    assert _scale(pd.Series([5.0, 5.0])).tolist() == [0.0, 0.0]
+    # 0.1 + 0.2 is not exactly 0.3 in a computer. Such a small difference is not a real difference.
+    noisy = pd.Series([0.3, 0.1 + 0.2, 0.3])
+    assert noisy.nunique() == 2
+    assert _scale(noisy).tolist() == [0.0, 0.0, 0.0]
+
+
+def test_rounding_noise_in_one_factor_does_not_decide_the_ranking():
+    """The wear is the same for every start hour, but for rounding noise. The cheapest hour must win."""
+    start = pd.date_range("2026-01-01", periods=3, freq="h", tz="UTC")
+    table = pd.DataFrame({"zone": "A", "start_ts": start, "cost_eur": [3.0, 1.0, 2.0], "co2_kg": 1.0,
+                          "wear_eur": [0.3, 0.1 + 0.2, 0.3 - 1e-15], "wear_kg_co2e": 0.0})
+    best = score(table, Weights(price=1, carbon=1, wear=1)).iloc[0]
+    assert best["cost_eur"] == 1.0
+
+
+def test_has_room_counts_the_load_of_the_other_customers():
+    sites = pd.DataFrame({"zone": ["A", "B"], "capacity_kw": [500.0, 100.0]})
+    # No load column: the other customers use half of each site. A has 250 kW free, B has 50 kW free.
+    assert has_room(sites, 50.0).tolist() == [True, True]
+    assert has_room(sites, 60.0).tolist() == [True, False]
+    # With a load column. A job that fills the site exactly still fits, also with rounding noise in the load.
+    assert has_room(sites.assign(base_load_kw=[450.00000000000006, 50.0]), 50.0).tolist() == [True, True]
+    assert has_room(sites.assign(base_load_kw=[450.1, 50.0]), 50.0).tolist() == [False, True]
+
+
+def test_rank_leaves_out_a_site_that_is_full():
+    frame, ts = _tiny_frame()
+    job = Job(power_kw=60, duration_h=2, earliest_start=ts[0], deadline=ts[-1] + pd.Timedelta(hours=1))
+    cheapest = Weights(price=1, carbon=0, wear=0)
+    # Site B is the cheapest, but it has only 50 kW free. Site A has 250 kW free.
+    table = rank(job, cheapest, frame, _tiny_sites().assign(capacity_kw=[500.0, 100.0]), wear_v0)
+    assert set(table["zone"]) == {"A"}
+    with pytest.raises(ValueError, match="free capacity"):
+        rank(job, cheapest, frame, _tiny_sites(), wear_v0)  # both sites have only 50 kW free
 
 
 def test_a_window_with_a_missing_hour_is_dropped():

@@ -2,8 +2,9 @@
 
 Run:  streamlit run app.py
 
-The app reads data/grid.parquet, data/forecast.parquet and data/replay.parquet.
-If the files are not there, it makes MOCK data and shows a clear warning.
+The app reads grid.parquet, forecast.parquet and replay.parquet from data/ (your own build).
+If they are not there, it reads the small saved copy of real data in saved_data/.
+If that is not there, it makes MOCK data and shows a clear warning.
 """
 
 import pandas as pd
@@ -11,13 +12,14 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
+from src import contracts
 from src import replay as replay_module
 from src.advice import best_per_site, change_pct, explain, reference_row
 from src.contracts import FORECAST_PATH, GRID_PATH, ZONES, Job, Weights, load_forecast, load_grid, load_sites
-from src.forecast import MARKET_TZ, backtest, scores
+from src.forecast import DECISION_HOUR_UTC, MARKET_TZ, backtest, scores
 from src.mock import make_mock_grid
-from src.rank import candidates, score
-from src.wear import BASE_UTILISATION, GPU_PRICE_EUR, HAZARD_SCALE, wear_per_hour
+from src.rank import candidates, has_room, score
+from src.wear import BASE_UTILISATION, GPU_PRICE_EUR, wear_per_hour
 
 # One fixed colour for each site, in all charts.
 SITE_COLOUR = dict(zip(ZONES, ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"], strict=True))
@@ -34,8 +36,9 @@ st.set_page_config(page_title="Best data center for your job", layout="wide")
 def load_data():
     """Return (grid, forecast, sites). Use mock data if the real files are not there."""
     sites = load_sites()
-    if GRID_PATH.exists() and FORECAST_PATH.exists():
-        return load_grid(), load_forecast(), sites
+    folder = contracts.data_folder()
+    if folder is not None:
+        return load_grid(folder / GRID_PATH.name), load_forecast(folder / FORECAST_PATH.name), sites
     grid = make_mock_grid(days=30)
     return grid, backtest(grid, days=8), sites
 
@@ -43,20 +46,23 @@ def load_data():
 @st.cache_data
 def load_replay(is_mock: bool):
     """Return the replay results. Real data: read the file. Mock data: run a short replay now."""
-    if not is_mock and replay_module.REPLAY_PATH.exists():
-        return pd.read_parquet(replay_module.REPLAY_PATH)
+    folder = contracts.data_folder()
+    if not is_mock and folder is not None and (folder / replay_module.REPLAY_PATH.name).exists():
+        return pd.read_parquet(folder / replay_module.REPLAY_PATH.name)
     grid, forecast, sites = load_data()
     days = replay_module.complete_days(forecast)[-7:]
     return replay_module.replay(grid, forecast, sites, replay_module.make_jobs(forecast, days))
 
 
 @st.cache_data
-def job_tables(day, power_kw: float, duration_h: int, first_hour: int, last_hour: int):
+def job_tables(day, power_kw: float, duration_h: int, first_hour: int, last_hour: int, busy: tuple):
     """Return (plan table, real table) for one job: every site and start hour.
 
     The plan table uses what was known on the day before. The real table uses what happened.
+    `busy` is the share of each site that other customers use, in the order of the site table.
     """
     grid, forecast, sites = load_data()
+    sites = sites.assign(base_load_kw=sites["capacity_kw"] * busy)  # the wear model reads this column
     plan = forecast[forecast["made_at"] == day]
     day_start = plan["ts"].min()
     job = Job(power_kw, duration_h, day_start + pd.Timedelta(hours=first_hour), day_start + pd.Timedelta(hours=last_hour))
@@ -146,7 +152,7 @@ def share_chart(share: pd.DataFrame, city: dict) -> go.Figure:
 # --- Page ----------------------------------------------------------------------------------
 grid, forecast, sites = load_data()
 city = dict(zip(sites["zone"], sites["city"], strict=True))
-is_mock = bool(grid["is_mock"].any())
+is_mock = bool(grid["is_mock"].any() or forecast["is_mock"].any())
 
 st.title("Best data center for your compute job")
 st.caption("We rank five European sites by electricity price, carbon emissions and hardware wear. You set the weights.")
@@ -159,6 +165,10 @@ if not days:
     st.error("The forecast file has no complete day. Run `python -m src.forecast` again.")
     st.stop()
 day_start = forecast.groupby("made_at")["ts"].min()
+if contracts.data_folder() == contracts.SAVED_DIR:
+    first_day, last_day = (day_start[day].tz_convert(MARKET_TZ) for day in (days[0], days[-1]))
+    st.caption(f"Real grid data from {first_day.day} {first_day:%B} to {last_day.day} {last_day:%B %Y}. "
+               "This is the saved copy in the folder `saved_data/`. The README says how to get newer data.")
 
 with st.sidebar:
     st.header("Your job")
@@ -170,6 +180,11 @@ with st.sidebar:
     weights = Weights(price=st.slider("Low price", 0, 10, 5), carbon=st.slider("Low carbon", 0, 10, 5),
                       wear=st.slider("Low hardware wear", 0, 10, 5))
     st.caption("0 = not important. 10 = very important. Only the ratio between the three values matters.")
+    with st.expander("How full is each site?"):
+        st.caption("The share of each site that other customers use, in %. A full site runs hotter, so one more job "
+                   "causes more wear there. 50 % for all sites is our assumption.")
+        busy = tuple(st.slider(city[zone], 0, 95, round(100 * BASE_UTILISATION), step=5, key=f"busy_{zone}") / 100
+                     for zone in sites["zone"])
 
 if last_hour - first_hour < duration_h:
     st.warning("The time window is shorter than the job. Make the window longer or the job shorter.")
@@ -178,9 +193,9 @@ if weights.price + weights.carbon + weights.wear == 0:
     st.warning("Set one weight or more above zero.")
     st.stop()
 
-plan_table, real_table = job_tables(day, power_kw, duration_h, first_hour, last_hour)
-free_kw = sites.set_index("zone")["capacity_kw"] * (1 - BASE_UTILISATION)
-plan_table = plan_table[plan_table["zone"].map(free_kw) >= power_kw]  # the job must fit in the free part of the site
+plan_table, real_table = job_tables(day, power_kw, duration_h, first_hour, last_hour, busy)
+with_room = sites.loc[has_room(sites.assign(base_load_kw=sites["capacity_kw"] * busy), power_kw), "zone"]
+plan_table = plan_table[plan_table["zone"].isin(with_room)]  # the job must fit in the free part of the site
 if plan_table.empty:
     st.warning("There is no data for this day and time window, or no site has enough free capacity.")
     st.stop()
@@ -199,14 +214,15 @@ with pick_tab:
         box.metric(title, f"{best[column]:,.1f}", None if delta is None or pd.isna(delta) else f"{delta:+.0f} % vs Frankfurt now",
                    delta_color="inverse")
     columns[3].metric("CO2 in worn hardware (kg)", f"{best['wear_kg_co2e']:,.2f}")
-    st.caption("The plan uses what was known at 13:00 UTC on the day before: the day-ahead prices (real) and our carbon forecast. "
-               "Times are Central European time.")
+    st.caption(f"The plan uses what was known at {DECISION_HOUR_UTC}:00 UTC on the day before: the day-ahead prices (real) "
+               "and our carbon forecast. Times are Central European time.")
 
     real = real_table[(real_table["zone"] == best["zone"]) & (real_table["start_ts"] == best["start_ts"])]
     if len(real):
         real = real.iloc[0]
         st.info(f"**What really happened on that day:** the job caused {real['co2_kg']:,.1f} kg CO2 from electricity. "
-                f"Our forecast said {best['co2_kg']:,.1f} kg. The electricity cost was {real['cost_eur']:,.1f} EUR, as planned.")
+                f"Our forecast said {best['co2_kg']:,.1f} kg. The electricity cost was {real['cost_eur']:,.1f} EUR. "
+                f"The plan said {best['cost_eur']:,.1f} EUR.")
 
     st.subheader("The best start at each site")
     st.plotly_chart(factor_chart(per_site, city), width="stretch")
@@ -228,13 +244,16 @@ with replay_tab:
     placements = load_replay(is_mock)
     totals = replay_module.summary(placements)
     n_days, n_jobs = placements["made_at"].nunique(), int(totals["jobs"].iloc[0])
-    st.subheader(f"{n_jobs} invented jobs over {n_days} days, with real grid data" if not is_mock
-                 else f"{n_jobs} invented jobs over {n_days} days, with MOCK grid data")
-    st.write("Each strategy placed the same jobs. Each site has a capacity limit. "
-             "The bars show the change against the strategy **Always Frankfurt, start at once**. Lower is better.")
+    replay_is_mock = bool(placements["is_mock"].any())
+    if replay_is_mock and not is_mock:
+        st.error("MOCK DATA. This replay file was made from invented grid data. Run `python -m src.replay` again.")
+    st.subheader(f"{n_jobs} invented jobs over {n_days} days, with {'MOCK' if replay_is_mock else 'real'} grid data")
+    st.write("Each strategy placed the same jobs. Each site has a capacity limit. Only the reference strategy "
+             "**Always Frankfurt, start at once** has no limit. The bars show the change against this reference. Lower is better.")
     shown = [name for name in [replay_module.REFERENCE, *MAIN_STRATEGIES] if name in totals.index]
     st.plotly_chart(replay_chart(totals), width="stretch")
-    st.caption("The customer jobs are invented. The hardware wear comes from a model with strong assumptions (see About the data).")
+    st.caption("The customer jobs and the age of the hardware at each site are invented. The failure rates are a bad case "
+               "(see About the data). So the wear bars show a direction, not a size.")
     st.subheader("Where the jobs ran")
     st.plotly_chart(share_chart(replay_module.site_share(placements).loc[shown], city), width="stretch")
     with st.expander("Table: the totals for each strategy"):
@@ -246,16 +265,21 @@ with about_tab:
     st.table(pd.DataFrame([
         ["Day-ahead prices", "MOCK" if is_mock else "Real", "ENTSO-E, read with the Rebase Grid API"],
         ["Carbon intensity", "MOCK" if is_mock else "Calculated from real data",
-         "Real generation for each fuel (ENTSO-E) x emission factors (IPCC 2014). Imports are not counted."],
+         "Real generation for each fuel (ENTSO-E) x emission factors (IPCC 2014, Electricity Maps). Imports are not counted."],
         ["Carbon forecast", "Model", "LightGBM, tested on days that it did not see (table below)"],
         ["Outside temperature", "MOCK" if is_mock else "Real", "Open-Meteo"],
-        ["Failure rate of GPUs by age and heat", "Learned from real data", "Titan supercomputer GPU lifetimes (Oak Ridge)"],
+        ["Failure rate of GPUs by age and heat", "Counted from real data",
+         "30,207 GPU boards of the Titan supercomputer (Oak Ridge). The old boards had a part that corroded: a bad case."],
         ["From a site to a heat level", "Assumption", "Our formula: load of the site and outside temperature"],
         ["PUE, age of the hardware, capacity of each site", "Assumption", "config/sites.csv: a scenario that we invented"],
+        ["Load of other customers at each site", "Assumption",
+         f"{BASE_UTILISATION:.0%} of each site. Change it in the sidebar: \"How full is each site?\""],
         ["Price of a GPU", "Assumption", f"{GPU_PRICE_EUR:,} EUR"],
         ["Customer jobs in the replay", "Assumption", "Invented, with a fixed random seed"],
     ], columns=["Input", "Type", "Source"]))
-    st.write(f"The wear numbers are a worst case: the Titan GPUs were weak hardware. Scale in use: {HAZARD_SCALE}.")
+    st.write("The wear numbers are an example of a bad case. The old Titan boards had a part that corroded: after about "
+             "3 years, many boards failed, and more in the warm places of the cabinets. This is not a rule for all GPUs. "
+             "An operator must put in its own failure data.")
     st.subheader("How good is the carbon forecast?")
     st.write("Mean error in g CO2e/kWh on the days in this app. The baseline is the simple rule "
              "\"the same as the newest known day\".")

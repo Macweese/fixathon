@@ -60,12 +60,14 @@ def make_mock_forecast(grid: pd.DataFrame, horizon_h: int = 24, seed: int = 1) -
 
 
 def main() -> None:
+    from src.forecast import backtest  # here and not at the top: the other functions do not need LightGBM
+
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     # Do not replace real data with mock data by accident.
     if GRID_PATH.exists() and not pd.read_parquet(GRID_PATH, columns=["is_mock"])["is_mock"].all():
         raise SystemExit(f"{GRID_PATH} has REAL data. Delete the file first if you want mock data.")
     grid = make_mock_grid()
-    forecast = make_mock_forecast(grid)
+    forecast = backtest(grid, days=8)  # the same steps as for real data, so the app and the replay can read the file
     grid.to_parquet(GRID_PATH, index=False)
     forecast.to_parquet(FORECAST_PATH, index=False)
     print(f"MOCK data written: {len(grid)} grid rows, {len(forecast)} forecast rows.")

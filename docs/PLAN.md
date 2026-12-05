@@ -16,6 +16,21 @@ The customer sets how important each factor is with three sliders.
 **The claim we want to prove in the demo:**
 "In a replay of 30 real days, our 3-factor router is better than a price-only router and a carbon-only router on total cost and total CO2."
 
+## What changed during the build
+
+This file is the plan from the start of the hackathon. Some parts changed during the build. This table lists them.
+The sections below it still have the first plan.
+
+| The plan | What we built | Read more |
+|---|---|---|
+| The claim: our router is better than a price-only router and a carbon-only router on total cost and total CO2. | Not true in this form. The price-only router has the lowest electricity cost. The carbon-only router has the lowest CO2. Our router is the only one of the three that also reduces the hardware wear, and it has the lowest sum of electricity cost and wear. | [research/L4.md](research/L4.md) |
+| L2: a survival model, fitted on the Titan data. | A table of failure rates, counted from the Titan data. Nothing is fitted. The rates are a bad case: the old Titan boards had a part that corroded. | [research/L2.md](research/L2.md) |
+| L2: the outside temperature and the cooling decide how hot a site runs. | The load of the site decides the heat level. Hot weather can add to it. This step is our assumption. | [research/L2.md](research/L2.md) |
+| L3: a forecast of the price and of the carbon intensity. | A forecast of the carbon intensity only. The day-ahead prices of the next day are published, so we read them. | [research/L3.md](research/L3.md) |
+| L4: four strategies, each with a capacity limit. | "Always Frankfurt" has no capacity limit, so that every job is compared. The three other strategies have the limit. | [research/L4.md](research/L4.md) |
+| Where the AI is: the forecast model and the wear model. | The machine learning model is the carbon forecast. The wear model is a counted table. The ranker is simple math. | [PITCH.md](PITCH.md) |
+| Emission factors: IPCC values. | IPCC values. For the fuel type "other": the values of Electricity Maps. | [DATA_NOTES.md](DATA_NOTES.md) |
+
 ## Proposed decisions
 
 These are proposals. Change them in the first 30 minutes if the team does not agree. After that, they are fixed.
@@ -63,6 +78,8 @@ All tasks use these formats. Then each person can work alone, and the parts fit 
 | `temp_c` | Outside temperature at the site |
 
 **`data/forecast.parquet`** - the same columns as above (without `temp_c`), plus `horizon_h` (how many hours ahead the forecast was made).
+The column `ci_g_kwh` is our forecast. The column `price_eur_mwh` is the published day-ahead price.
+`python -m src.forecast` adds four columns that the replay needs: `made_at` (the time of the plan), `ci_actual` (the real value), `ci_baseline` (the simple rule) and `temp_c`.
 
 Both tables also have the column `is_mock`: `True` for invented data, `False` for real data.
 

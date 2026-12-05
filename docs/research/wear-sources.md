@@ -4,6 +4,9 @@ Checked on 2026-12-04. Job L2 starts from this file.
 
 How it was checked: the Titan data was downloaded and counted. The other sources were checked through search results and news reports, because the pages did not open at that time. No complete paper was read. Read the paper itself before you put a number on a slide.
 
+Update on 2026-12-05: the complete text of the Titan paper was read later. The quotes from it, and what they mean for the wear model, are in [L2.md](L2.md).
+The other papers in the table were still not read.
+
 ## What is checked
 
 | Source | Claim | Result |
