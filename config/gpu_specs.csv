@@ -1,0 +1,30 @@
+# One row for each GPU card type. Written by: python -m src.fleet. Do not edit by hand.
+# REAL: TDP, memory, FLOP/s and memory bandwidth. Source: Epoch AI ML hardware CSV (https://epoch.ai/data/ml_hardware.csv,
+#   CC BY, downloaded 2026-12-05). The column `source` names the Epoch row of each card.
+# REAL: one value is not in Epoch, the tensor FP16 FLOP/s of the RTX 3090. NVIDIA's GA102 whitepaper
+#   (table 9) gives 142 TFLOPS.
+# REAL: embodied_kg of the H100. NVIDIA's HGX H100 product carbon footprint is 1,312 kg CO2e for a board
+#   with 8 GPUs. 1312 / 8 = 164 (our division).
+# ASSUMPTION on EVERY row (is_mock does not mark it): active_kw = TDP / 1000, so a busy card draws its TDP.
+#   idle_kw = 10% of TDP (the default in docs/DESIGN.md).
+# RULE speed_training = FLOP/s of the card / FLOP/s of the H100. FLOP/s is the 16-bit speed in Epoch:
+#   the column 'Tensor-FP16/BF16 performance (FLOP/s)'.
+#   If that column is empty (T4, P100): the column 'FP16 (half precision) performance (FLOP/s)'.
+#   This rule follows the paper speed of a card. We did not check it against measured training speed.
+# RULE speed_inference = memory bandwidth of the card / memory bandwidth of the H100.
+# RULE precisions: fp32 and fp16 if Epoch has a FLOP/s value for that format. bf16 for Ampere or newer
+#   cards (A100, RTX3090, H100, RTX4090): NVIDIA's GA102 whitepaper says that BF16 is new in Ampere.
+# REAL source, but ESTIMATES of its authors: embodied_kg of A100 (150), V100 (130) and RTX4090 (120).
+#   Table 2 of arXiv 2605.14624, version 1 (https://arxiv.org/pdf/2605.14624v1). The newest version of
+#   that paper does not have the table. The same table gives 200 for the H100; we use NVIDIA's 164.
+# ASSUMPTION embodied_kg of RTX3090, T4 and P100: the table has no row for them.
+#   RTX3090 = the RTX4090 value. T4 and P100 = the V100 value. These rows have is_mock = True.
+# is_mock = True: a hardware value in the row has no source (the word 'assumed' is in `source`).
+card_type,active_kw,idle_kw,mem_gb,speed_training,speed_inference,precisions,embodied_kg,source,is_mock
+H100,0.7,0.07,80.0,1.0,1.0,fp32 fp16 bf16,164.0,"Epoch AI ML hardware CSV, row 'NVIDIA H100 SXM5 80GB'; embodied CO2: NVIDIA HGX H100 PCF summary (1312 kg for a board with 8 GPUs)",False
+A100,0.4,0.04,40.0,0.3153,0.4642,fp32 fp16 bf16,150.0,"Epoch AI ML hardware CSV, row 'NVIDIA A100 SXM4 40 GB'; embodied CO2: estimate in arXiv 2605.14624 v1 table 2",False
+V100,0.3,0.03,32.0,0.1263,0.2681,fp32 fp16,130.0,"Epoch AI ML hardware CSV, row 'NVIDIA Tesla V100 SXM2 32 GB'; embodied CO2: estimate in arXiv 2605.14624 v1 table 2",False
+RTX3090,0.35,0.035,24.0,0.1435,0.2794,fp32 fp16 bf16,120.0,"Epoch AI ML hardware CSV, row 'NVIDIA GeForce RTX 3090'; tensor FP16 FLOP/s: NVIDIA GA102 whitepaper table 9; embodied CO2: assumed (no number found; same as RTX4090)",True
+RTX4090,0.45,0.045,24.0,0.3335,0.3009,fp32 fp16 bf16,120.0,"Epoch AI ML hardware CSV, row 'NVIDIA GeForce RTX 4090'; embodied CO2: estimate in arXiv 2605.14624 v1 table 2",False
+T4,0.07,0.007,16.0,0.0658,0.0955,fp32 fp16,130.0,"Epoch AI ML hardware CSV, row 'NVIDIA Tesla T4'; embodied CO2: assumed (no number found; same as V100)",True
+P100,0.25,0.025,16.0,0.0193,0.2185,fp32 fp16,130.0,"Epoch AI ML hardware CSV, row 'NVIDIA P100 PCIe 16GB'; embodied CO2: assumed (no number found; same as V100)",True

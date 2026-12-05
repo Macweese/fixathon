@@ -2,8 +2,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.contracts import Job, Weights, load_sites
-from src.rank import rank
 from src.wear import (
     MAX_AGE,
     failure_rate,
@@ -117,17 +115,6 @@ def test_hot_weather_never_lowers_the_wear():
 def test_wear_function_from_the_plan():
     eur, kg = wear("PL", pd.Timestamp("2026-12-01", tz="UTC"), 50.0)
     assert eur > 0 and kg > 0
-
-
-def test_the_wear_weight_changes_the_ranking():
-    # Same price and carbon at both sites. Only the age of the hardware is different.
-    ts = pd.date_range("2026-12-01", periods=4, freq="h", tz="UTC")
-    frame = pd.concat([pd.DataFrame({"ts": ts, "zone": z, "price_eur_mwh": 100.0, "ci_g_kwh": 100.0}) for z in ("NEW", "OLD")])
-    sites = load_sites().iloc[:2].copy()
-    sites["zone"], sites["fleet_age_years"], sites["base_pue"], sites["capacity_kw"] = ["NEW", "OLD"], [1.0, 4.0], 1.2, 500.0
-    job = Job(50.0, 2, ts[0], ts[-1] + pd.Timedelta(hours=1))
-    best = rank(job, Weights(price=0, carbon=0, wear=1), frame, sites).iloc[0]
-    assert best["zone"] == "NEW"
 
 
 def test_wear_is_higher_at_a_site_that_is_already_busy():

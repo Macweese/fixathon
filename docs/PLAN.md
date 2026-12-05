@@ -30,7 +30,6 @@ The sections below it still have the first plan.
 | L4: four strategies, each with a capacity limit. | "Always Frankfurt" has no capacity limit, so that every job is compared. The three other strategies have the limit. | [research/L4.md](research/L4.md) |
 | Where the AI is: the forecast model and the wear model. | The machine learning model is the carbon forecast. The wear model is a counted table. The ranker is simple math. | [PITCH.md](PITCH.md) |
 | Emission factors: IPCC values. | IPCC values. For the fuel type "other": the values of Electricity Maps. | [DATA_NOTES.md](DATA_NOTES.md) |
-| L5: a card, charts, a timeline and the results of the replay. | The same, and a simulated job queue: an animation that plays the replay again. The jobs are the invented jobs of the replay. The places and the numbers are the results of the replay. | [README.md](../README.md) |
 
 ## Proposed decisions
 
