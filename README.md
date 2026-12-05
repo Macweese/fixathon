@@ -33,10 +33,10 @@ The app reads the folder `data/` first. If `data/` does not have the four router
 
 ## The website
 
-The website is one page on GitHub Pages: https://macweese.github.io/fixathon/
+The website is the app itself, on GitHub Pages: https://macweese.github.io/fixathon/
 
-It shows the result, the live job queue of the app (the same animation, in the browser) and the demo video.
-Every number on it comes from `saved_data/`. Build it and look at it on your own computer:
+It runs `app.py` with the saved results in `saved_data/` inside the browser, with [stlite](https://github.com/whitphx/stlite) (Streamlit and Python in the browser). So it looks and works exactly like `streamlit run app.py`.
+The first visit takes about 30 seconds: the browser downloads Python and the packages. Build it and look at it on your own computer:
 
 ```bash
 python -m src.build_site
@@ -112,7 +112,7 @@ The last command trains the model on the older days and tests it on the newest 3
 | `src/capacity.py` | Counts the new GPUs that the owners must buy, alone and as one pool |
 | `src/crosszone.py` | Replays one job on an old card and on a new card over a real day |
 | `src/save_data.py` | Checks the result files and copies them to `saved_data/` |
-| `src/build_site.py`, `site/` | The website: builds one static page from `saved_data/` into `_site/` |
+| `src/build_site.py`, `site/index.html` | The website: packs the app and `saved_data/` into `_site/`, with a page that runs the app in the browser |
 | `src/forecast.py`, `src/baseline.py`, `src/as_of_check.py` | The carbon forecast of the first design (LightGBM, five zones). The router does not use it. |
 | `src/wear.py`, `src/titan.py`, `config/wear_table.csv` | The Titan failure table. `src/wear_cost.py` fits its curve to this table. |
 | `docs/DATA_NOTES.md` | What we checked about the data, and its limits |
