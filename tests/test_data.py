@@ -13,6 +13,19 @@ def test_emission_factor_table_is_complete():
     assert set(factors["basis"]) <= {"ipcc", "ipcc_proxy", "assumption"}
 
 
+def test_a_zone_can_have_its_own_emission_factor():
+    # Sweden reports its biomass as `other`. Electricity Maps has a value for that. The other zones keep the default.
+    assert load_emission_factors("SE-SE3").at["other", "g_co2e_kwh"] == 258
+    assert load_emission_factors("SE-SE3").at["other", "basis"] == "electricity_maps"
+    for zone in (None, "DE-LU", "PL"):
+        factors = load_emission_factors(zone)
+        assert factors.index.is_unique
+        assert factors.at["other", "g_co2e_kwh"] == 700
+    # Only the row of `other` is different.
+    same = load_emission_factors("SE-SE3").drop(index="other").drop(columns="zone")
+    pd.testing.assert_frame_equal(same.sort_index(), load_emission_factors().drop(index="other").drop(columns="zone").sort_index())
+
+
 def test_carbon_intensity_by_hand():
     hours = pd.date_range("2026-01-01", periods=3, freq="h", tz="UTC")
     generation = pd.DataFrame(

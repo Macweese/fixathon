@@ -15,6 +15,7 @@ import pandas as pd
 
 from src.contracts import RANK_COLUMNS, Job, Weights, check_columns, load_forecast, load_sites
 from src.pue import pue
+from src.wear import BASE_UTILISATION, wear_per_hour
 
 # PLACEHOLDER wear numbers. They are the same for all sites, so wear does not change the ranking.
 # `rank()` uses the real wear model in src/wear.py. `wear_v0` is kept for tests and comparisons.
@@ -81,10 +82,24 @@ def candidates(frame: pd.DataFrame, sites: pd.DataFrame, job: Job, wear_fn=wear_
     return out.dropna(subset=["cost_eur", "co2_kg"]).reset_index(drop=True)
 
 
+def has_room(sites: pd.DataFrame, power_kw: float) -> pd.Series:
+    """Return True for each site that has enough free capacity for the job.
+
+    The load of the other customers is the column `base_load_kw`. If the table does not have it,
+    we assume that they use BASE_UTILISATION of each site.
+    """
+    base_load = sites["base_load_kw"] if "base_load_kw" in sites else BASE_UTILISATION * sites["capacity_kw"]
+    return base_load + power_kw <= sites["capacity_kw"] + 1e-9  # 1e-9: 500 x 0.9 is not exactly 450 in a computer
+
+
 def _scale(values: pd.Series) -> pd.Series:
     """Scale to 0..1 (0 = best). If all values are equal, every site gets 0."""
     span = values.max() - values.min()
-    return (values - values.min()) / span if span > 0 else values * 0.0
+    # Values that differ only by rounding noise (for example 1e-13) are equal. Without this check,
+    # the noise would be stretched to the full range 0..1 and would decide the ranking.
+    if not span > 1e-9 * values.abs().max():
+        return values * 0.0
+    return (values - values.min()) / span
 
 
 def score(table: pd.DataFrame, weights: Weights) -> pd.DataFrame:
@@ -105,10 +120,13 @@ def rank(job: Job, weights: Weights, frame: pd.DataFrame | None = None, sites: p
          wear_fn=None) -> pd.DataFrame:
     """Rank all sites and start hours for a job. The first row is the recommendation.
 
-    `wear_fn` is the wear model. The default is the model that was learned from the Titan GPU data.
+    `wear_fn` is the wear model. The default is the model from the Titan GPU data.
+    A site that does not have enough free capacity for the job is left out.
     """
-    if wear_fn is None:
-        from src.wear import wear_per_hour as wear_fn
+    wear_fn = wear_per_hour if wear_fn is None else wear_fn
     frame = load_forecast() if frame is None else frame
     sites = load_sites() if sites is None else sites
+    sites = sites[has_room(sites, job.power_kw)]
+    if sites.empty:
+        raise ValueError("No site has enough free capacity for this job.")
     return score(candidates(frame, sites, job, wear_fn), weights)

@@ -3,13 +3,14 @@
 Run:  python -m src.replay
 
 For each day in the replay:
-1. Customer jobs for the next day arrive at the decision time (13:00 UTC). The jobs are INVENTED.
+1. Customer jobs for the next day arrive at the decision time (16:00 UTC). The jobs are INVENTED.
 2. Each strategy picks a site and a start hour for each job. It can only use what was known at
    that time: the day-ahead prices and the carbon forecast.
 3. We then add up what really happened: the real prices, the real carbon intensity and the wear.
 
 Each site has a capacity limit. When the best site is full, the job goes to the next best place.
 A job adds load to its site. A busy site is hotter, so the next job there causes more wear.
+The reference strategy has no capacity limit: it always starts the job at once at the home site.
 """
 
 import argparse
@@ -18,7 +19,8 @@ import functools
 import numpy as np
 import pandas as pd
 
-from src.contracts import DATA_DIR, ZONES, Job, Weights, load_forecast, load_grid, load_sites
+from src.contracts import DATA_DIR, ZONES, Job, Weights, check_columns, load_forecast, load_grid, load_sites
+from src.forecast import hours_of_planned_day
 from src.rank import _window_sums, candidates, score
 from src.wear import BASE_UTILISATION, wear_per_hour
 
@@ -48,11 +50,12 @@ VALUE_COLUMNS = ["cost_eur", "co2_kg", "wear_eur", "wear_kg_co2e"]
 
 
 def complete_days(forecast: pd.DataFrame, zones=ZONES) -> list[pd.Timestamp]:
-    """Return the decision times of the days that have a forecast and real values for all hours and zones."""
-    ok = forecast[["price_eur_mwh", "ci_g_kwh", "ci_baseline", "ci_actual"]].notna().all(axis=1)
-    by_day = forecast.assign(ok=ok).groupby("made_at")["ok"].agg(["sum", "size"])
-    full = (by_day["sum"] == by_day["size"]) & (by_day["size"] >= 23 * len(zones))
-    return list(by_day.index[full])
+    """Return the decision times of the days that have a forecast and real values for every hour and zone."""
+    check_columns(forecast, ["made_at", "ci_baseline", "ci_actual"], "forecast table (make it with `python -m src.forecast`)")
+    ok = forecast[forecast[["price_eur_mwh", "ci_g_kwh", "ci_baseline", "ci_actual"]].notna().all(axis=1)]
+    hours = ok.groupby(["made_at", "zone"])["ts"].nunique().unstack("zone").reindex(columns=list(zones))
+    full = hours.eq(hours_of_planned_day(hours.index), axis=0).all(axis=1)
+    return list(hours.index[full])
 
 
 def make_jobs(forecast: pd.DataFrame, days: list[pd.Timestamp], seed: int = 0) -> pd.DataFrame:
@@ -112,6 +115,7 @@ def choose(options: Options, weights: Weights | None, load: dict, temp: dict, si
     """Pick the best site and start hour that still fits. Return None if nothing fits.
 
     `load` is the load of each site for each hour, before this job. The wear of the job depends on it.
+    `weights` = None is the reference strategy: the home site, at once, also when the site is full.
     """
     fits = np.zeros(len(options.table), dtype=bool)
     wear_eur, wear_kg = np.zeros(len(options.table)), np.zeros(len(options.table))
@@ -121,10 +125,11 @@ def choose(options: Options, weights: Weights | None, load: dict, temp: dict, si
         eur, kg = wear_per_hour(site, None, temp[zone][window], job.power_kw, base_load_kw=load[zone][window])
         wear_eur[rows] = _window_sums(eur, job.duration_h)[first - window.start]
         wear_kg[rows] = _window_sums(kg, job.duration_h)[first - window.start]
-    table = options.table.assign(wear_eur=wear_eur, wear_kg_co2e=wear_kg)[fits]
-    if weights is None:  # the reference: the home site, as early as possible
-        table = table[table["zone"] == HOME_ZONE].sort_values("start_ts")
-        return table.iloc[0] if len(table) else None
+    table = options.table.assign(wear_eur=wear_eur, wear_kg_co2e=wear_kg)
+    if weights is None:  # the reference: the home site, at the earliest start. It has no capacity limit.
+        home = table[table["zone"] == HOME_ZONE].sort_values("start_ts")
+        return home.iloc[0] if len(home) else None
+    table = table[fits]
     return score(table, weights).iloc[0] if len(table) else None
 
 
@@ -179,19 +184,23 @@ def replay(grid: pd.DataFrame, forecast: pd.DataFrame, sites: pd.DataFrame, jobs
                     result |= {"wear_eur": float(eur.sum()), "wear_kg_co2e": float(kg.sum())}
                 rows.append(result)
     out = pd.DataFrame(rows)
-    out["is_mock"] = bool(grid["is_mock"].any())
+    out["is_mock"] = bool(grid["is_mock"].any() or forecast["is_mock"].any())
     return out
 
 
-def summary(placements: pd.DataFrame, reference: str = REFERENCE) -> pd.DataFrame:
-    """Return the totals for each strategy, and the difference to the reference strategy in percent.
+def compared_jobs(placements: pd.DataFrame) -> pd.DataFrame:
+    """Return the rows of the jobs that every strategy placed. Only these jobs are compared.
 
-    A job that one strategy could not place is left out for all strategies, so the totals are fair.
+    A job that one strategy could not place (every site was full) is left out for all strategies.
     """
     placed = placements.dropna(subset=["zone"])
-    n_strategies = placements["strategy"].nunique()
-    in_all = placed.groupby("job_id")["strategy"].transform("size") == n_strategies
-    placed = placed[in_all]
+    in_all = placed.groupby("job_id")["strategy"].transform("size") == placements["strategy"].nunique()
+    return placed[in_all]
+
+
+def summary(placements: pd.DataFrame, reference: str = REFERENCE) -> pd.DataFrame:
+    """Return the totals for each strategy, and the difference to the reference strategy in percent."""
+    placed = compared_jobs(placements)
     table = placed.groupby("strategy", sort=False)[VALUE_COLUMNS].sum()
     table.insert(0, "jobs", placed.groupby("strategy", sort=False).size())
     table["total_eur"] = table["cost_eur"] + table["wear_eur"]
@@ -204,7 +213,7 @@ def summary(placements: pd.DataFrame, reference: str = REFERENCE) -> pd.DataFram
 
 def site_share(placements: pd.DataFrame) -> pd.DataFrame:
     """Return the share of the job energy (kWh of IT load) that each strategy sent to each site, in percent."""
-    placed = placements.dropna(subset=["zone"])
+    placed = compared_jobs(placements)
     energy = (placed["power_kw"] * placed["duration_h"]).groupby([placed["strategy"], placed["zone"]], sort=False).sum()
     share = energy.unstack(fill_value=0.0)
     return (100 * share.div(share.sum(axis=1), axis=0)).reindex(placements["strategy"].unique())
@@ -228,7 +237,7 @@ def main() -> None:
     placements.to_parquet(REPLAY_PATH, index=False)
     kind = "MOCK" if placements["is_mock"].any() else "REAL"
     n_days, n_jobs = placements["made_at"].nunique(), placements["job_id"].nunique()
-    not_placed = int(placements["zone"].isna().groupby(placements["job_id"]).any().sum())
+    not_placed = n_jobs - compared_jobs(placements)["job_id"].nunique()
     print(f"Replay on {kind} grid data: {n_days} days, {n_jobs} INVENTED jobs, {not_placed} jobs left out (no free site).")
     pd.set_option("display.width", 250)
     print("\nTotals (EUR, kg CO2e) and difference to the reference in percent:")

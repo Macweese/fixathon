@@ -4,24 +4,28 @@
 # basis = ipcc:       median value from IPCC AR5 WG3, Annex III, Table A.III.2 (checked in the PDF).
 # basis = ipcc_proxy: IPCC has no value for this fuel; we use the IPCC value of a similar fuel.
 # basis = assumption: our own choice. Say so in the pitch.
+# basis = electricity_maps: value from the zone file of Electricity Maps (link below).
+# `zone` = all: the row is for every zone. A row with a zone id replaces the `all` row for that zone only.
 # Source: https://www.ipcc.ch/site/assets/uploads/2018/02/ipcc_wg3_ar5_annex-iii.pdf
-fuel,g_co2e_kwh,in_mix,basis,note
-biomass,230,1,ipcc,Biomass dedicated
-fossil_brown_coal_lignite,820,1,ipcc_proxy,IPCC value for coal. Real lignite is higher so this is a low estimate
-fossil_coal_derived_gas,820,1,ipcc_proxy,IPCC value for coal
-fossil_gas,490,1,ipcc,Gas combined cycle
-fossil_hard_coal,820,1,ipcc,Coal PC
-fossil_oil,650,1,assumption,No IPCC value. Between gas and coal
-geothermal,38,1,ipcc,Geothermal
-hydro_run_of_river_and_poundage,24,1,ipcc,Hydropower
-hydro_water_reservoir,24,1,ipcc,Hydropower
-marine,17,1,ipcc,Ocean
-nuclear,12,1,ipcc,Nuclear
-solar,48,1,ipcc,Solar PV utility
-wind_onshore,11,1,ipcc,Wind onshore
-wind_offshore,12,1,ipcc,Wind offshore
-waste,700,1,assumption,No IPCC value. Treated as a fossil mix
-other,700,1,assumption,Unknown fuel. Treated as a fossil mix
-other_renewable,230,1,ipcc_proxy,IPCC value for biomass
-hydro_pumped_storage,0,0,assumption,Storage: not counted
-energy_storage,0,0,assumption,Storage: not counted
+# Source for `other`: https://github.com/electricitymaps/electricitymaps-contrib (config/defaults.yaml and config/zones/SE-SE3.yaml)
+fuel,zone,g_co2e_kwh,in_mix,basis,note
+biomass,all,230,1,ipcc,Biomass dedicated
+fossil_brown_coal_lignite,all,820,1,ipcc_proxy,IPCC value for coal. Real lignite is higher so this is a low estimate
+fossil_coal_derived_gas,all,820,1,ipcc_proxy,IPCC value for coal
+fossil_gas,all,490,1,ipcc,Gas combined cycle
+fossil_hard_coal,all,820,1,ipcc,Coal PC
+fossil_oil,all,650,1,assumption,No IPCC value. Between gas and coal
+geothermal,all,38,1,ipcc,Geothermal
+hydro_run_of_river_and_poundage,all,24,1,ipcc,Hydropower
+hydro_water_reservoir,all,24,1,ipcc,Hydropower
+marine,all,17,1,ipcc,Ocean
+nuclear,all,12,1,ipcc,Nuclear
+solar,all,48,1,ipcc,Solar PV utility
+wind_onshore,all,11,1,ipcc,Wind onshore
+wind_offshore,all,12,1,ipcc,Wind offshore
+waste,all,700,1,assumption,No IPCC value. Treated as a fossil mix
+other,all,700,1,assumption,Unknown fuel. Treated as a fossil mix. Electricity Maps uses the same default value
+other,SE-SE3,258,1,electricity_maps,Value of Electricity Maps for unknown fuel in Sweden. Their basis is Eurostat: 98 % biomass and 2 % oil and peat
+other_renewable,all,230,1,ipcc_proxy,IPCC value for biomass
+hydro_pumped_storage,all,0,0,assumption,Storage: not counted
+energy_storage,all,0,0,assumption,Storage: not counted
