@@ -20,7 +20,7 @@ Do the setup in [docs/SETUP.md](docs/SETUP.md) first (Part 1, Step 5). Then:
 streamlit run app.py
 ```
 
-The app starts with a saved copy of real data: 5 November to 3 December 2026. The copy is in the folder `saved_data/`. You do not need to download anything.
+The app starts with a saved copy of real data: 4 November to 3 December 2026. The copy is in the folder `saved_data/`. You do not need to download anything.
 
 To get newer data, run these, in this order:
 
@@ -38,6 +38,8 @@ python -m src.replay
 
 The first command takes about 5 minutes. It saves each response in `data/cache/`, so a second run is fast.
 
+To get the data of the pitch again, add an end date to the first command: `python -m src.build_grid --days 365 --end 2026-12-04`.
+
 The app reads the folder `data/` first. If `data/` has no files, it reads `saved_data/`. If that is also empty, it shows MOCK data with a red warning.
 
 **If the numbers in the app are not the numbers in the pitch:** you have old files in `data/`. Run `python -m src.replay` again, or delete the `.parquet` files in `data/`.
@@ -53,9 +55,10 @@ python -m src.save_data
 | `app.py` | The app: inputs, the best site, charts, the replay results |
 | `src/build_grid.py` | Gets the real prices, generation and temperature. Calculates the carbon intensity. |
 | `src/forecast.py` | Forecasts the carbon intensity of the next day (LightGBM) |
-| `src/wear.py` | The hardware wear model, learned from the Titan GPU data |
+| `src/wear.py` | The hardware wear model: a table of failure rates, counted from the Titan GPU data |
+| `config/wear_table.csv` | The table of failure rates. `python -m src.wear` makes it again. |
 | `src/rank.py` | Ranks every site and start hour for one job |
-| `src/replay.py` | Compares four strategies over the last weeks |
+| `src/replay.py` | Compares the strategies over the last 30 days, with invented jobs |
 | `src/save_data.py` | Writes the small copy of real data into `saved_data/` |
 | `docs/DATA_NOTES.md` | What we checked about the data, and its limits |
 | `docs/research/` | The findings and open risks for each long job |

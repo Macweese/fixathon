@@ -190,6 +190,9 @@ git push -u origin q3-mock-data
 4. Write one sentence about what you did.
 5. Click **Create pull request**.
 
+> **The automatic review by Claude does not work for a pull request from a fork.** The tests run, but Claude does not review it and does not report its failures. See [AUTOMATION.md](AUTOMATION.md).
+> If the owner added you to the team repo (Part 1, Step 6), you can send the branch to the team repo instead: in Step 6, type `git push -u upstream q3-mock-data`. Then open the pull request in the team repo.
+
 ### Step 8. Merge
 
 1. Paste the pull request link in the group chat.

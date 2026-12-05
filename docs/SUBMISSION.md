@@ -30,7 +30,7 @@ The organisers ask for this order. They say that it helps the jury to compare th
 |---|---|---|
 | 1. Title | Team name, the problem in one sentence, a visual that people remember | Team name. "Which data center is best for a compute job? We rank by price, carbon and hardware wear." |
 | 2. The problem | The need or gap. Why it matters. Why there is no strong solution today. Why the problem is difficult. | Tools rank by price, and some by carbon. Hardware wear is not visible to the customer. It is difficult because failure data is private, and because the carbon of tomorrow is not known today. |
-| 3. The solution | What we built. Where the AI does the work: be specific. The data and the sources. | The ranking tool. The two models: the carbon forecast (LightGBM) and the wear model (learned from the Titan GPU data). The data sources. What is real and what is an assumption. |
+| 3. The solution | What we built. Where the AI does the work: be specific. The data and the sources. | The ranking tool. The machine learning model: the carbon forecast (LightGBM). The wear table: failure rates that we counted from the Titan GPU data. The data sources. What is real and what is an assumption. |
 | 4. Demo | The video with the voice, in the slide. Below it, a link to the prototype. | The video. The link to the repository, and the link to the live app if we have one. |
 | 5. Impact and next steps | Who gets a benefit? Where can it go? Why can it succeed? Is it possible to build? | The result of the replay. Who uses it. What a real operator must add: its own failure data and its own site values. |
 | 6. Team | Who we are. The background and the skills of each person. | Three first-year computer science students. One line for each person. |
@@ -70,7 +70,7 @@ The organisers say: "Don't use the last minutes for big fixes."
 ## How to make the Google Slides deck
 
 1. Open the draft of the deck. The link is in the team chat.
-2. Download it as a PowerPoint file (`.pptx`).
+2. Download it as a PowerPoint file (`.pptx`): in the deck, select **Share**, then **Export**.
 3. Open https://drive.google.com. Select **New**, then **File upload**. Select the file.
 4. Open the file. Select **File**, then **Save as Google Slides**.
 5. Give the deck its name: `TeamName_Energy_Track3`.
@@ -116,9 +116,11 @@ Ask the people from Rebase Energy first. They know the grid data.
 
 1. "We calculate the carbon intensity from the generation in each zone. We do not count imports. Is that good enough for a first version?"
 2. "We use the day-ahead price as the cost of electricity. Does a data center customer pay this price, or a fixed price?"
-3. "Our hardware wear model comes from GPUs of 2012 (the Titan supercomputer). Do operators have newer failure data? Would they share it?"
+3. "Our failure rates come from one batch of GPU boards with a defect (the Titan supercomputer, 2012). Do operators have failure data for normal, newer GPUs? Would they share it?"
 4. "Who is the real user: the customer who picks a site, or the operator who places the jobs?"
 5. "Which number on our result slide do you not believe?"
+6. For Rebase Energy: "We used the parameter `as_of` of your API to see the data as it was at 16:00 UTC. On 18 November, most German fuels had no values for 10:00 to 12:00 UTC at that time. How often does this happen? How does a live system know that an hour is complete?"
+7. For Rebase Energy: "The day-ahead prices came to your API at about 12:35 or 13:35 UTC. Is that the normal delay?"
 
 Write the answers down. An answer can change one sentence on a slide. It must not start new code after 13:00.
 

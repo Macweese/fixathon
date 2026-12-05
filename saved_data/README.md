@@ -4,7 +4,7 @@ These three files are a small copy of real data. With them, the app starts at on
 
 | File | What it has |
 |---|---|
-| `grid.parquet` | Real day-ahead prices, carbon intensity and temperature for five zones, for each hour from 5 November to 3 December 2026 |
+| `grid.parquet` | Real day-ahead prices, carbon intensity and temperature for five zones, for each hour from 4 November to 3 December 2026 |
 | `forecast.parquet` | Our carbon forecast for the same days, with the real values next to it |
 | `replay.parquet` | The result of the replay: where each strategy sent each job |
 

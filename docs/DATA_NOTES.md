@@ -44,7 +44,7 @@ Result for 2026-09-05 to 2026-12-03 (2,160 hours for each zone):
 
 | Zone | Mean price (EUR/MWh) | Mean carbon (g CO2e/kWh) | Mean temperature (C) | Missing hours |
 |---|---|---|---|---|
-| `SE-SE3` | 108 | 78 | 7.9 | carbon: 15 (25 October) |
+| `SE-SE3` | 108 | 37 | 7.9 | carbon: 15 (25 October) |
 | `NO-NO1` | 155 | 27 | 7.1 | none |
 | `FR` | 179 | 48 | 12.8 | price: 24 (21 November) |
 | `DE-LU` | 191 | 349 | 10.2 | price: 24 (21 November) |
@@ -56,9 +56,15 @@ One year of data (for the forecast model):
 python -m src.build_grid --days 365
 ```
 
-Result for 2025-12-04 to 2026-12-03 (8,760 hours for each zone): mean price 78 (`SE-SE3`), 113 (`NO-NO1`), 100 (`FR`), 124 (`DE-LU`), 133 (`PL`) EUR/MWh. Mean carbon 63, 29, 40, 321, 550 g CO2e/kWh. Missing hours: price 24 for `FR` and `DE-LU`, carbon 28 for `FR` and 15 for `SE-SE3`.
+Result for 2025-12-04 to 2026-12-03 (8,760 hours for each zone): mean price 78 (`SE-SE3`), 113 (`NO-NO1`), 100 (`FR`), 124 (`DE-LU`), 133 (`PL`) EUR/MWh. Mean carbon 32, 29, 40, 321, 550 g CO2e/kWh. Missing hours: price 24 for `FR` and `DE-LU`, carbon 28 for `FR` and 15 for `SE-SE3`. No temperature is missing.
 
-Temperature limit: Open-Meteo has a request limit for each day. On the build day it refused the one-year request for four of the five sites. For these sites, the temperature is there only from 2026-09-05. The script prints a warning and leaves the older hours empty. Run the command again on a later day to fill them. The forecast and the replay do not need the older temperatures.
+The command reads the data up to today. To get the same days as the saved copy in `saved_data/`, give the first day that is not read:
+
+```bash
+python -m src.build_grid --days 365 --end 2026-12-04
+```
+
+Temperature limit: Open-Meteo has a request limit for each day. When it refuses a request, the script prints a warning and leaves those hours empty. Run the command again on a later day to fill them.
 
 Missing hours stay empty. We do not fill them with a guess. The ranker skips a time window that has an empty hour.
 
@@ -76,7 +82,9 @@ The emission factors are in `config/emission_factors.csv`. Most are the median l
 
 1. **Imports are ignored.** The value is for the electricity that is made in the zone, not for the electricity that is used there.
 2. **Lignite uses the IPCC value for coal (820).** Real lignite is higher. Lignite is 17 % of the German mix and 20 % of the Polish mix in this period, so their real values are higher than ours.
-3. **"Other" is an assumption (700).** The API has a fuel type named `other` with no details. It is 9 % of the mix in `SE-SE3`, and it makes most of the Swedish value: with the biomass value (230) in place of 700, the mean for `SE-SE3` would be about 34 and not 78. If the team learns what "other" is in Sweden, change the row in the CSV file.
+3. **"Other" is not known in detail.** The API has a fuel type named `other` with no details. For most zones it is a small part (0.4 % in Germany, 2.5 % in Poland). We use 700 for it (a fossil mix). Electricity Maps uses the same default value.
+   In `SE-SE3`, `other` is 9 % of the mix, so the value matters. For Sweden, Electricity Maps has a value of its own: 258. Their basis is Eurostat data for 2022: 98 % biomass, 2 % oil and peat. We use 258 for `SE-SE3`. `CHECKED` in the files `config/defaults.yaml` and `config/zones/SE-SE3.yaml` of https://github.com/electricitymaps/electricitymaps-contrib
+   The first version of our data used 700 for Sweden too. That made the Swedish value two times too high: 78 and not 37.
 4. **Storage is not counted** (pumped hydro and batteries). It gives back electricity that was made earlier.
 5. **An hour with too little reported generation is left empty** (less than 30 % of the normal total). This means that fuel data is missing for that hour.
 
@@ -94,10 +102,12 @@ python -m src.titan
 ```
 
 - Source: https://github.com/olcf/TitanGPULife (cite the SC20 paper by Ostrouchov and others).
-- One row for each GPU: 30,207 GPUs, 100,889 GPU-years, 5,089 failed.
+- We read two files: the table of the study (`gc_summary_loc.csv`, one row for each GPU board) and the raw records (`titan.gpu.history.txt`, when each board was put into the machine).
+- 30,207 GPU boards, 100,889 GPU-years, 5,089 failed.
 - It has no temperature values.
+- The study counts the time from January 2014. Most old boards were put in in 2012. We use the real age of each board. See `docs/research/L2.md`.
 
-Failure rate for each GPU-year, calculated from the data:
+Failure rate for each GPU-year, calculated from the data, all ages together:
 
 | Batch | Cage 0 | Cage 1 | Cage 2 |
 |---|---|---|---|
@@ -105,4 +115,5 @@ Failure rate for each GPU-year, calculated from the data:
 | `new` (11,370 GPUs) | 0.2 % | 0.2 % | 0.3 % |
 
 The position in the cabinet makes a large difference for the old GPUs: more than 3 times from cage 0 to cage 2.
-The new GPUs almost never failed. This shows that most failures of the old GPUs came from a defect of that batch.
+The new GPUs almost never failed. But they are also young: almost all are less than 3.3 years old when the data ends, and the old GPUs started to fail at about 3 years.
+So this table does not show the cause. The paper gives the cause: a part on the old boards corroded. The failure rates are a bad case, not a rule for all GPUs.
