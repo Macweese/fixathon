@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"          # not in Git; scripts create it
 CACHE_DIR = DATA_DIR / "cache"    # saved network responses
 CONFIG_DIR = ROOT / "config"      # small tables that are in Git
+SAVED_DIR = ROOT / "saved_data"   # in Git: a small copy of real data, so the app starts without downloads
 
 GRID_PATH = DATA_DIR / "grid.parquet"
 FORECAST_PATH = DATA_DIR / "forecast.parquet"
@@ -71,6 +72,17 @@ def load_forecast(path: Path = FORECAST_PATH) -> pd.DataFrame:
     df = pd.read_parquet(path)
     check_columns(df, FORECAST_COLUMNS, "forecast table")
     return df
+
+
+def data_folder() -> Path | None:
+    """Return the folder that the app reads: your own build in data/, else the saved copy in saved_data/.
+
+    Return None if no folder has the grid file and the forecast file. Then the app uses mock data.
+    """
+    for folder in (DATA_DIR, SAVED_DIR):
+        if (folder / GRID_PATH.name).exists() and (folder / FORECAST_PATH.name).exists():
+            return folder
+    return None
 
 
 def load_sites(path: Path = SITES_PATH) -> pd.DataFrame:

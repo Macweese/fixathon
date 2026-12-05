@@ -20,7 +20,9 @@ Do the setup in [docs/SETUP.md](docs/SETUP.md) first (Part 1, Step 5). Then:
 streamlit run app.py
 ```
 
-Without data files, the app shows MOCK data with a red warning. To get the real data, run these one time, in this order:
+The app starts with a saved copy of real data: 5 November to 3 December 2026. The copy is in the folder `saved_data/`. You do not need to download anything.
+
+To get newer data, run these, in this order:
 
 ```bash
 python -m src.build_grid --days 365
@@ -36,6 +38,16 @@ python -m src.replay
 
 The first command takes about 5 minutes. It saves each response in `data/cache/`, so a second run is fast.
 
+The app reads the folder `data/` first. If `data/` has no files, it reads `saved_data/`. If that is also empty, it shows MOCK data with a red warning.
+
+**If the numbers in the app are not the numbers in the pitch:** you have old files in `data/`. Run `python -m src.replay` again, or delete the `.parquet` files in `data/`.
+
+To put your newer data into the saved copy (only if the team agrees, because the numbers in the pitch change):
+
+```bash
+python -m src.save_data
+```
+
 | File | What it does |
 |---|---|
 | `app.py` | The app: inputs, the best site, charts, the replay results |
@@ -44,6 +56,7 @@ The first command takes about 5 minutes. It saves each response in `data/cache/`
 | `src/wear.py` | The hardware wear model, learned from the Titan GPU data |
 | `src/rank.py` | Ranks every site and start hour for one job |
 | `src/replay.py` | Compares four strategies over the last weeks |
+| `src/save_data.py` | Writes the small copy of real data into `saved_data/` |
 | `docs/DATA_NOTES.md` | What we checked about the data, and its limits |
 | `docs/research/` | The findings and open risks for each long job |
 

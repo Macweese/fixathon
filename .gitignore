@@ -11,6 +11,8 @@ __pycache__/
 data/
 *.parquet
 *.zip
+# The exception: saved_data/ has a small copy of real data (about 250 kB), so the app starts without downloads.
+!saved_data/*.parquet
 
 # Editor and system files
 .vscode/

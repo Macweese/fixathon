@@ -2,8 +2,9 @@
 
 Run:  streamlit run app.py
 
-The app reads data/grid.parquet, data/forecast.parquet and data/replay.parquet.
-If the files are not there, it makes MOCK data and shows a clear warning.
+The app reads grid.parquet, forecast.parquet and replay.parquet from data/ (your own build).
+If they are not there, it reads the small saved copy of real data in saved_data/.
+If that is not there, it makes MOCK data and shows a clear warning.
 """
 
 import pandas as pd
@@ -11,6 +12,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
+from src import contracts
 from src import replay as replay_module
 from src.advice import best_per_site, change_pct, explain, reference_row
 from src.contracts import FORECAST_PATH, GRID_PATH, ZONES, Job, Weights, load_forecast, load_grid, load_sites
@@ -34,8 +36,9 @@ st.set_page_config(page_title="Best data center for your job", layout="wide")
 def load_data():
     """Return (grid, forecast, sites). Use mock data if the real files are not there."""
     sites = load_sites()
-    if GRID_PATH.exists() and FORECAST_PATH.exists():
-        return load_grid(), load_forecast(), sites
+    folder = contracts.data_folder()
+    if folder is not None:
+        return load_grid(folder / GRID_PATH.name), load_forecast(folder / FORECAST_PATH.name), sites
     grid = make_mock_grid(days=30)
     return grid, backtest(grid, days=8), sites
 
@@ -43,8 +46,9 @@ def load_data():
 @st.cache_data
 def load_replay(is_mock: bool):
     """Return the replay results. Real data: read the file. Mock data: run a short replay now."""
-    if not is_mock and replay_module.REPLAY_PATH.exists():
-        return pd.read_parquet(replay_module.REPLAY_PATH)
+    folder = contracts.data_folder()
+    if not is_mock and folder is not None and (folder / replay_module.REPLAY_PATH.name).exists():
+        return pd.read_parquet(folder / replay_module.REPLAY_PATH.name)
     grid, forecast, sites = load_data()
     days = replay_module.complete_days(forecast)[-7:]
     return replay_module.replay(grid, forecast, sites, replay_module.make_jobs(forecast, days))
@@ -161,6 +165,10 @@ if not days:
     st.error("The forecast file has no complete day. Run `python -m src.forecast` again.")
     st.stop()
 day_start = forecast.groupby("made_at")["ts"].min()
+if contracts.data_folder() == contracts.SAVED_DIR:
+    first_day, last_day = (day_start[day].tz_convert(MARKET_TZ) for day in (days[0], days[-1]))
+    st.caption(f"Real grid data from {first_day.day} {first_day:%B} to {last_day.day} {last_day:%B %Y}. "
+               "This is the saved copy in the folder `saved_data/`. The README says how to get newer data.")
 
 with st.sidebar:
     st.header("Your job")

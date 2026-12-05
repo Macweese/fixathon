@@ -79,7 +79,7 @@ The organisers say: "Don't use the last minutes for big fixes."
 
 ## How to record the video
 
-1. Start the app: `streamlit run app.py`. Make sure that there is no red MOCK warning.
+1. Get the newest `main` (`git pull`). Start the app: `streamlit run app.py`. Make sure that there is no red MOCK warning.
 2. Make the browser window full screen. Close other tabs and all notifications.
 3. Start a screen recording **with the microphone on**:
    - Windows 11: open the Snipping Tool, select the camera symbol, switch the microphone on.
@@ -94,6 +94,21 @@ The organisers say: "Don't use the last minutes for big fixes."
 2. Select **Share** for the video file. Select **Anyone with the link**, role **Viewer**. If you do not do this, the jury sees an error in place of the video.
 3. In Google Slides, go to slide 4. Select **Insert**, then **Video**, then **Google Drive**. Select the file.
 4. Below the video, write the link to the prototype.
+
+## A public link to the app (optional)
+
+The jury can then use the app in a browser. It takes about 10 minutes. It is free.
+
+1. Open https://share.streamlit.io. Sign in with the GitHub account that owns the repository.
+2. Select **Create app**, then **Deploy a public app from GitHub**.
+3. Repository: `Macweese/fixathon`. Branch: `main`. Main file path: `app.py`.
+4. Select **Deploy**. Wait until the app shows the page "Pick a site". The first start takes some minutes.
+5. Copy the address of the app. Put it below the video in slide 4, and in the form.
+6. Open the address in a private browser window. Check that there is no red MOCK warning.
+
+A free app goes to sleep when nobody uses it for some time. Then the page shows a button that starts it again. Open the app one time shortly before the deadline.
+
+If this does not work: do not lose time. The link to the repository is enough.
 
 ## Questions for the experts (11:00 to 13:00)
 
