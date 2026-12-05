@@ -6,6 +6,7 @@ __pycache__/
 
 # Secrets (API keys). Never commit these.
 .env
+.streamlit/secrets.toml
 
 # Data files. They are too big for GitHub. Each person downloads them.
 data/
