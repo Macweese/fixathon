@@ -1,7 +1,7 @@
 name: Website
 
-# Builds the website from the saved results (python -m src.build_site) and publishes it on GitHub Pages:
-# https://macweese.github.io/fixathon/
+# Builds the website (python -m src.build_site) and publishes it on GitHub Pages: https://macweese.github.io/fixathon/
+# The website is the app itself: app.py and the saved results, run in the browser with stlite.
 # It runs for each push to main, and by hand: Actions > Website > Run workflow.
 #
 # One-time setup by an owner of the repository, before the first run:
@@ -33,9 +33,9 @@ jobs:
         with:
           python-version: "3.11"
 
-      # The build only reads tables: it needs these three packages, not the whole requirements.txt.
+      # The build only packs files. It imports src/contracts.py for the file names, and that needs these two packages.
       - name: Install packages
-        run: pip install "pandas>=2.0" "numpy>=1.26" "pyarrow>=15"
+        run: pip install "pandas>=2.0" "numpy>=1.26"
 
       - name: Build the website
         run: python -m src.build_site
