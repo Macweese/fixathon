@@ -38,6 +38,26 @@ SLOT_H = SLOT_MINUTES / 60  # 0.25 h. All times are UTC. `ts` is always the STAR
 # --- Zones (ids of the Rebase Grid API) --------------------------------------------------------
 ROUTER_ZONES = ["SE-SE1", "SE-SE2", "SE-SE3", "SE-SE4", "NO-NO1", "FI", "DE-LU", "PL"]
 
+# The place where we read the outside temperature of each zone: (city, lat, lon). Sites use these cities.
+ZONE_PLACES = {
+    "SE-SE1": ("Lulea", 65.58, 22.15),
+    "SE-SE2": ("Sundsvall", 62.39, 17.31),
+    "SE-SE3": ("Stockholm", 59.33, 18.07),
+    "SE-SE4": ("Malmo", 55.60, 13.00),
+    "NO-NO1": ("Oslo", 59.91, 10.75),
+    "FI": ("Helsinki", 60.17, 24.94),
+    "DE-LU": ("Frankfurt", 50.11, 8.68),
+    "PL": ("Warsaw", 52.23, 21.01),
+}
+
+# --- The period of the demo ---------------------------------------------------------------------
+# The slot table covers SLOTS_START (first slot) to SLOTS_END (not included): 30 days of real data.
+# Jobs are submitted in the demo week. The days after it give late jobs room to finish.
+SLOTS_START = pd.Timestamp("2026-11-04 00:00", tz="UTC")
+SLOTS_END = pd.Timestamp("2026-12-04 00:00", tz="UTC")
+DEMO_START = pd.Timestamp("2026-11-23 00:00", tz="UTC")  # a Monday
+DEMO_END = pd.Timestamp("2026-11-30 00:00", tz="UTC")    # not included
+
 # --- Files -----------------------------------------------------------------------------------
 SLOTS_PATH = DATA_DIR / "slots.parquet"            # written by: python -m src.build_grid
 JOBS_PATH = DATA_DIR / "jobs.parquet"              # written by: python -m src.jobs
@@ -53,8 +73,9 @@ GPU_SPECS_PATH = CONFIG_DIR / "gpu_specs.csv"
 #               in most zones: then the four slots of an hour have the same value.
 # temp_c        outside temperature, deg C (REAL, Open-Meteo, hourly, same value for four slots).
 #               It is read at one place for each zone. Sites in the same zone share it.
-# There are no gaps: each zone has every slot between the first and the last `ts`.
-SLOT_COLUMNS = ["ts", "zone", "spot_eur_mwh", "ci_g_kwh", "temp_c", "is_mock"]
+# filled        True if a value in the row was missing at the source and we filled the gap.
+# There are no gaps and no empty values: each zone has every slot from SLOTS_START to SLOTS_END.
+SLOT_COLUMNS = ["ts", "zone", "spot_eur_mwh", "ci_g_kwh", "temp_c", "filled", "is_mock"]
 
 # --- Table: sites. One row for each site. All values except zone, city, lat, lon are ASSUMPTIONS.
 # site_type      one of SITE_TYPES
@@ -81,10 +102,9 @@ FLEET_COLUMNS = ["card", "server", "site", "zone", "card_type", "n_gpus", "host_
 # speed_inference      work per hour for inference, H100 = 1.0 (follows memory bandwidth)
 # precisions           the number formats that the card supports, split by a space: "fp32 fp16 bf16"
 # embodied_kg          EC: CO2e to make one card, kg
-# eta_flh, beta        Weibull scale (full-load hours) and shape (> 1) of the wear model
 # source               where the row comes from.  is_mock = True if any value in the row is assumed.
 GPU_SPEC_COLUMNS = ["card_type", "active_kw", "idle_kw", "mem_gb", "speed_training", "speed_inference",
-                    "precisions", "embodied_kg", "eta_flh", "beta", "source", "is_mock"]
+                    "precisions", "embodied_kg", "source", "is_mock"]
 REFERENCE_CARD = "H100"  # work is counted in hours on this card
 
 # --- Table: jobs. One row for each job. --------------------------------------------------------
@@ -97,6 +117,9 @@ REFERENCE_CARD = "H100"  # work is counted in hours on this card
 # deadline_ts   the job must be finished at this time (see deadline_for)
 # home_site     site of the owner of the job. The owner's own GPUs are the cards at this site.
 # stay_local    True: the data cannot leave the home site
+# REAL (from the job trace): the size, the length and the arrival time of a job.
+# ASSUMED (our rules, say so on screen): job_class, precision, deadline_ts, home_site, stay_local.
+# is_mock is True only if the size, length or arrival time is invented.
 JOB_CLASSES = ["training", "fine_tuning", "batch_inference", "online_inference"]
 SPEED_COLUMN = {"training": "speed_training", "fine_tuning": "speed_training",
                 "batch_inference": "speed_inference", "online_inference": "speed_inference"}
@@ -146,6 +169,8 @@ class Params:
     activation_energy_ev: float = 0.7   # E_a of the Arrhenius factor
     theta_ref_c: float = 70.0           # GPU temperature at which one hour ages the card by one hour
     replace_failed: float = 1.0         # rho: 1 = a failed card is replaced, so its manufacturing CO2 counts
+    weibull_beta: float | None = None     # beta (shape). None = the value fitted in src/wear_cost.py
+    weibull_eta_flh: float | None = None  # eta (scale, full-load hours). None = the value in src/wear_cost.py
     restart_eur: float = 5.0            # C_restart: work lost since the last checkpoint when a card fails
     cycle_eur: float = 0.01             # C_cycle: cost of one start of a job on a card
     move_eur: float = 0.5               # C_move: send the data of a job to a site that is not its home
@@ -248,7 +273,8 @@ def load_jobs(path: Path = JOBS_PATH) -> pd.DataFrame:
 # src/wear_cost.py
 #   aging_factor(theta_gpu_c, params=Params()) -> array
 #       AF = exp(E_a / k_B * (1 / theta_ref - 1 / theta)), temperatures in KELVIN inside the function.
-#   added_hazard(age_flh, aged_hours, eta_flh, beta) -> array
+#   WEIBULL_BETA, WEIBULL_ETA_FLH: one shape and one scale for all card types (shape from the Titan data).
+#   added_hazard(age_flh, aged_hours, eta_flh=WEIBULL_ETA_FLH, beta=WEIBULL_BETA) -> array
 #       dH = ((a + aged_hours) / eta) ** beta - (a / eta) ** beta.  aged_hours = sum over slots of AF * hours.
 #   wear_eur(added_hazard, value_eur, embodied_kg, k_gpus, params=Params()) -> array
 #       = sum over the k cards of dH * (V + C_restart + rho * lambda * EC / 1000) + k * C_cycle.

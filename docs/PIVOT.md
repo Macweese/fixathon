@@ -39,4 +39,5 @@ New files: `src/jobs.py`, `src/fleet.py`, `src/carbon_price.py`, `src/wear_cost.
 - **Wake-up power.** The job that wakes a sleeping server pays all of its idle power (m = 1).
 - **Temperature.** One place for each zone. Sites in the same zone share it.
 - **Online inference deadline.** Submit + 1.5 x runtime, so the job cannot wait.
+- **Weibull.** One shape and one scale for all card types. The shape comes from the Titan data.
 - **Flat costs** (restart, cycle, move, transfer time): the values in `Params` are placeholders.

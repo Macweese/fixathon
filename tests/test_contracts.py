@@ -29,6 +29,13 @@ def test_every_job_class_has_a_speed_column_in_the_spec_table():
 def test_zones_and_slot_length():
     assert c.SLOT_H == 0.25
     assert len(c.ROUTER_ZONES) == 8 and {"SE-SE1", "SE-SE2", "SE-SE3", "SE-SE4"} <= set(c.ROUTER_ZONES)
+    assert list(c.ZONE_PLACES) == c.ROUTER_ZONES
+
+
+def test_demo_week_is_inside_the_slot_table_with_room_for_late_jobs():
+    assert c.SLOTS_START <= c.DEMO_START < c.DEMO_END
+    assert c.SLOTS_END - c.DEMO_END >= pd.Timedelta(days=4)  # a 24 h job has a deadline 4 days after it arrives
+    assert (c.SLOTS_END - c.SLOTS_START) / pd.Timedelta(minutes=c.SLOT_MINUTES) == 2880
 
 
 def test_gpu_temperature_follows_the_outside_air_only_with_free_cooling():
