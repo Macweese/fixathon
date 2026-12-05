@@ -108,7 +108,7 @@ def test_the_page_opens_on_the_live_job_queue(folder):
     assert control(page, "screen").value == "Live"
     assert control(page, "screen").options == SCREENS
     assert len(page.get("bidi_component")) == 1
-    assert "Idle-GPU router" in page_text(page)
+    assert "reGPU" in page_text(page)
 
 
 @pytest.mark.parametrize("screen", SCREENS)

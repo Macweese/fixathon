@@ -1,4 +1,4 @@
-# Stockholm Fixathon: Idle-GPU Compute Router — Solution & Data
+# reGPU: Idle-GPU Compute Router — Solution & Data (Stockholm Fixathon)
 
 Dec 4, 2026 · @Daniel
 
