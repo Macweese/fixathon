@@ -150,17 +150,17 @@ Yes, it can. This rebound effect is not in our model.
 
 ## The video: 45 to 60 seconds
 
-The text has about 155 words. Speak calmly, but do not stop between the scenes. If you are at 55 seconds before scene 5, cut scene 5.
+The text has about 155 words. Speak calmly, but do not stop between the scenes. The draft video needs 54 seconds for it. If you are at 55 seconds before scene 5, cut scene 5.
 
 Before you start the recording: open the app. Do not change any input.
 
 | Scene | Time | What you do on the screen | What you say |
 |---|---|---|---|
 | 1 | 0:00 | The tab "Savings" is open. Do nothing. | "GPUs sit idle, while new ones are built. Our router sends each compute job to a GPU that already exists, at the place and the hour where power is cheap and clean." |
-| 2 | 0:12 | Scroll down to "The four strategies". | "We replayed one week: nine thousand real jobs, real prices and real grid carbon, on eight sites. Against running every job at once on its owner's cards, the router cuts the cost by 19 percent, and the CO2 by 33 percent." |
-| 3 | 0:28 | Select the tab "Timeline". | "This is one site. Each row is one card. The orange jobs come from other sites, and they wait for cheap hours." |
-| 4 | 0:36 | Select the tab "Cross-zone replay". | "And this is one real day. An old card in Lulea, against a new card in Frankfurt. The old card needs twice the energy. But its power is cheaper, so it wins, until the price turns." |
-| 5 | 0:50 | Select the tab "What is real, what is assumed". | "The grid data and the jobs are real. The fleet is assumed. The app shows which is which." |
+| 2 | 0:11 | Scroll down to "The four strategies". | "We replayed one week: nine thousand real jobs, real prices and real grid carbon, on eight sites. Against running every job at once on its owner's cards, the router cuts the cost by 19 percent, and the CO2 by 33 percent." |
+| 3 | 0:27 | Select the tab "Timeline". | "This is one site. Each row is one card. The orange jobs come from other sites, and they wait for cheap hours." |
+| 4 | 0:35 | Select the tab "Cross-zone replay". | "And this is one real day. An old card in Lulea, against a new card in Frankfurt. The old card needs twice the energy. But its power is cheaper, so it wins, until the price turns." |
+| 5 | 0:49 | Select the tab "What is real, what is assumed". | "The grid data and the jobs are real. The fleet is assumed. The app shows which is which." |
 
 Check before you record: the app must show the same numbers as this table (the tiles on the tab "Savings"). If a number is different, change the text, not the app.
 

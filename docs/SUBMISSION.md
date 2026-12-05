@@ -94,7 +94,7 @@ The file was not tested in Google Slides. After step 3, look at every slide: is 
 5. Stop before 60 seconds. A video that is longer than 60 seconds breaks the rule.
 6. Play the video. Can you hear every word? If not, record again.
 
-**A draft of the video is in the repository:** [video/demo_draft_computer_voice.mp4](video/demo_draft_computer_voice.mp4). It is VIDEO_SECONDS seconds long. A program did the clicks of [PITCH.md](PITCH.md) in the real app, with the saved data. A computer voice says the text. The voice is "kristin" of the free program Piper. Its model card says that the recordings are in the public domain.
+**A draft of the video is in the repository:** [video/demo_draft_computer_voice.mp4](video/demo_draft_computer_voice.mp4). It is 54 seconds long. Its size is 1280 x 720. A program did the clicks of [PITCH.md](PITCH.md) in the real app, with the saved data. A computer voice says the text. The voice is "kristin" of the free program Piper. Its model card says that the recordings are in the public domain.
 
 - Look at the draft before you record. It shows the clicks and the speed.
 - Your own voice is better than a computer voice. Record your own video if you can.
