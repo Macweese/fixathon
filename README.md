@@ -1,6 +1,6 @@
-# fixathon
+# reGPU
 
-An idle-GPU compute router.
+reGPU is an idle-GPU compute router.
 It sends each compute job to a GPU that already exists and is idle.
 It picks the site and the hour where the sum of electricity, carbon and hardware wear is lowest.
 We submit to Track 2A (ABB, Reinvent Industrial Processes).

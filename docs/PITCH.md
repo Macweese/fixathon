@@ -1,5 +1,7 @@
 # Pitch notes
 
+The name of the project is **reGPU**: it reuses the GPUs that already exist.
+
 A draft, written by an AI session. The team must read it, change it and say it in its own words.
 
 The numbers on this page come from `saved_data/results.json` (made at 2026-12-05 05:35 UTC). The app shows the same numbers. The last section says what was checked, and what nobody checked.
