@@ -52,7 +52,7 @@ ORIGIN_COLOUR = {"Job of this site": BLUE, "Moved here from another site": ORANG
 OPTION_COLOUR = {"old card": MAGENTA, "new card": VIOLET}
 FONT = '"Source Sans", "Source Sans Pro", sans-serif'  # the font of the page
 
-SCREENS = ["Live", "Savings", "Checks", "Fleet", "Timeline", "Replay", "Job", "Data"]
+SCREENS = ["Live", "Savings", "Batching", "Checks", "Fleet", "Timeline", "Replay", "Job", "Data"]
 BUILD_HINT = "Run `python -m src.build_grid --slots` and then `python -m src.schedule`."
 HOUR = pd.Timedelta(hours=1)
 WEEK_HOURS = (DEMO_END - DEMO_START) / HOUR
@@ -198,20 +198,32 @@ def chart(fig: go.Figure, height: int, key: str, right: int = 8) -> None:
 
 
 # --- Screen: Live -------------------------------------------------------------------------------------
+@st.cache_data(show_spinner=False)
+def read_batching(path: str, changed: float) -> dict:
+    """Read batching.json (src/batch_model.py)."""
+    with open(path, encoding="utf-8") as file:
+        return json.load(file)
+
+
 job_queue_view = st.components.v2.component("job_queue", **job_queue.page_parts())
 
 
 @st.cache_data(show_spinner=False)
-def queue_film(changed: tuple, mode: str, _data: dict) -> dict | None:
-    """Return the data of the live job queue. It is made one time for each set of files and each look of the page."""
-    colours = {"home": style.COLOURS[mode]["blue"], "moved": style.COLOURS[mode]["orange"]}
+def queue_film(changed: tuple, mode: str, batching_path: str | None, batching_changed: float, _data: dict) -> dict | None:
+    """Return the data of the live job queue. It is made one time for each set of files and each look of the page.
+
+    `batching_path` is batching.json of the batch model (or None): with it, the film has a button for batching.
+    """
+    colours = {"home": style.COLOURS[mode]["blue"], "moved": style.COLOURS[mode]["orange"], "batch": style.COLOURS[mode]["violet"]}
+    batching = read_batching(batching_path, batching_changed) if batching_path else None
     return job_queue.queue_data(_data["jobs"], _data["placements"], _data["fleet"], _data["sites"], _data["slots"],
-                                _data["results"], colours)
+                                _data["results"], colours, batching)
 
 
 def live_screen(data: dict) -> None:
     """The week as a film: the jobs arrive, the router plans them, and the cards of each site run them."""
-    film = queue_film(data["changed"], MODE, data)
+    batching = contracts.batching_file()
+    film = queue_film(data["changed"], MODE, str(batching) if batching else None, batching.stat().st_mtime if batching else 0.0, data)
     if film is None:
         st.info(f"The job table, the placement table and the fleet do not fit together, so there is no film. {BUILD_HINT}")
         return
@@ -281,6 +293,130 @@ def savings_screen(data: dict) -> None:
     put(style.legend(PART_COLOUR))
     put(style.quiet("A job misses the deadline rule when no free card can finish it in time. "
                     "The baseline queues each job at home, first come, first served. The schedule is made again for each carbon price."))
+
+
+# --- Screen: Batching ---------------------------------------------------------------------------------
+# The names of the policies of src/scheduler.py and src/batch_model.py, as the page shows them.
+BATCH_POLICY_LABELS = {
+    "At once, no batches": "At once, one by one (baseline)",
+    "Best hour, no batches": "Best hour, one by one",
+    "Best hour, largest batch": "Best hour, always the largest batch",
+    "Best hour, cheapest batch (ours)": "Best hour, cheapest batch (simple rule)",
+    "Best hour, the model picks the batch": "Best hour, the model picks the batch",
+    "The same with a perfect forecast": "Simple rule with a perfect forecast",
+}
+BATCH_FACT_LABELS = {"slack": "hours the most urgent job can wait", "to_plan": "small jobs to place now",
+                     "arrivals_4h": "small jobs expected in 4 hours", "free_share": "share of GPUs that are free",
+                     "cheap_now": "this hour against the next 24", "hours_known": "hours of published prices",
+                     "hour": "hour of the day", "weekday": "day of the week"}
+BATCH_HINT = "Run `python -m src.batch_model` (about 20 minutes, needs data/grid.parquet and data/forecast.parquet)."
+
+
+def batch_fact_label(fact: str) -> str:
+    """Say in words what one input of the batch model is: 'cost_4' gives 'cost of a batch of 4'."""
+    name, _, size = fact.partition("_")
+    if size.isdigit() and name in ("cost", "wait", "extra"):
+        return {"cost": f"cost of a batch of {size}", "wait": f"wait for a batch of {size}",
+                "extra": f"start-up share, batch of {size}"}[name]
+    return BATCH_FACT_LABELS.get(fact, fact)
+
+
+def batch_bars(policies: dict, column: str, colours: dict, scale: float = 1.0, digits: int = 0) -> str:
+    """One bar for each policy. Our rule and the model have their own colour, the others are grey."""
+    return style.bars([{"label": BATCH_POLICY_LABELS.get(name, name), "strong": name in colours,
+                        "text": f"{row[column] * scale:,.{digits}f}",
+                        "parts": [(row[column] * scale, colours.get(name, NEUTRAL), "")]}
+                       for name, row in policies.items() if row.get(column) is not None])
+
+
+def lowest_policy(policies: dict, column: str) -> str:
+    """Say which policy has the lowest value in a column."""
+    name = min((name for name in policies if policies[name].get(column) is not None), key=lambda name: policies[name][column])
+    return "lowest: " + BATCH_POLICY_LABELS.get(name, name)
+
+
+def batching_screen(data: dict) -> None:
+    """The second model: how many small jobs to start together, and when. Its own test, apart from the router."""
+    path = contracts.batching_file()
+    if path is None:
+        with bar():
+            readout("Batching", "no result yet")
+        put(style.quiet(f"The batch scheduler has no result file yet. {BATCH_HINT}"))
+        return
+    found = read_batching(str(path), path.stat().st_mtime)
+    policies = found["policies"]
+    base, rule = policies[found["baseline"]], policies[found["rule"]]
+    model, bound = policies.get(found["model"]), policies.get(found["hindsight"])
+    colours = {found["model"]: BLUE, found["rule"]: VIOLET}
+    test, days = found["test"], found["test"]["days"]
+
+    with bar():
+        readout("Carbon price", f"{found['carbon_eur_per_kg'] * 1000:,.0f}", "EUR/t")
+    if found.get("grid_is_mock"):
+        st.error("WARNING: the batching result was made from MOCK grid data. Its numbers are not real.")
+
+    put(style.quiet(f"A second model, tested apart from the router: it groups small GPU jobs into batches of 1, 2, 4 or 8, and picks "
+                    f"the site and the hour. Real prices and grid carbon in {', '.join(found['zones'])}, {days} test days that the "
+                    "model never saw. Assumed: the jobs, the servers, their power and the start-up energy. The jobs and the "
+                    "baseline are not the router's, so do not add this saving to the router's saving."))
+    # The headline is the model. A result file of a run without the model shows the simple rule instead.
+    lead_name = found["model"] if model is not None else found["rule"]
+    lead = policies[lead_name]
+    lead_label = "the batch model" if model is not None else "the batch rule"
+    saved_share = 1 - lead["total_eur"] / base["total_eur"]
+    items = [
+        {"label": f"Saved by {lead_label}", "value": f"{base['total_eur'] - lead['total_eur']:,.0f}",
+         "unit": f"EUR in {days} days", **against_baseline(saved_share)},
+        {"label": "CO2 from electricity", "value": f"{lead['co2_kg'] / 1000:,.1f}", "unit": "t CO2e",
+         **against_baseline(1 - lead["co2_kg"] / base["co2_kg"])},
+    ]
+    if model is not None:
+        change = views.pct_change(model["total_eur"], rule["total_eur"])
+        chance = " · a gap this small can be chance" if abs(change) < 0.5 else ""
+        items.append({"label": "The model against the simple rule", "value": f"{change:+.2f}", "unit": "%",
+                      "note": ("cheaper than the rule" if change < 0 else "not cheaper than the rule") + chance,
+                      "tone": "good" if change < 0 else ""})
+    if bound is not None:
+        bound_share = 1 - bound["total_eur"] / base["total_eur"]
+        items.append({"label": "The rule with a perfect forecast", "value": f"{bound_share * 100:.1f}", "unit": "% saved",
+                      "note": f"the most a better forecast adds: {(bound_share - saved_share) * 100:.1f} points"})
+    put(style.tiles(items))
+
+    agree = found.get("agreement", {})
+    sizes = found["batch_sizes"].get(lead_name, {})
+    rail_parts = [
+        style.heading("The test"),
+        style.big(f"{found['jobs']:,}", f"invented jobs in {days} days"),
+        style.states([("From", test["first"][:10]), ("To", test["last"][:10]), ("Sites", f"{len(found['zones'])}"),
+                      ("Servers", f"{found['servers']:,} x {found['gpus_per_server']} GPUs"),
+                      ("Late jobs", f"{lead['late']:,.0f}"), ("Not accepted", f"{lead['not_accepted']:,.0f}")]),
+        style.heading("The batches", "of " + lead_label.removeprefix("the ")),
+        style.states([("Small jobs in a batch", f"{lead['mean_batch']:.1f} on average"), ("Mean wait", f"{lead['mean_wait_h']:.1f} h"),
+                      ("Starts", f"{lead['units']:,.0f}"), ("Baseline starts", f"{base['units']:,.0f}")]),
+    ]
+    if agree:
+        rail_parts += [style.heading("The model", "LightGBM"),
+                       style.states([("Trained on", f"{found['train']['days']} earlier days"), ("Decisions tested", f"{agree['decisions']:,.0f}"),
+                                     ("Same size as the planner", f"model {agree['model_pct']:.1f} %"), ("", f"rule {agree['rule_pct']:.1f} %")])]
+    panels = [
+        style.panel(style.head(f"Cost of the {days} days", "EUR", lowest_policy(policies, "total_eur")), batch_bars(policies, "total_eur", colours)),
+        style.panel(style.head("CO2 from electricity", "t CO2e", lowest_policy(policies, "co2_kg")),
+                    batch_bars(policies, "co2_kg", colours, scale=1 / 1000, digits=1)),
+        style.panel(style.head("Wait before the start", "hours, mean"), batch_bars(policies, "mean_wait_h", colours, digits=1)),
+        style.panel(style.head(f"Small jobs by batch size, {lead_label.removeprefix('the ')}", "% of the small jobs"),
+                    style.bars([{"label": f"batch of {size}", "text": f"{share:.0f} %", "parts": [(share, colours[lead_name], "")]}
+                                for size, share in sizes.items() if share is not None])),
+    ]
+    if found.get("importance"):
+        panels.append(style.panel(style.head("What the model looks at most", "% of its gain"),
+                                  style.bars([{"label": batch_fact_label(fact), "text": f"{share:.0f} %", "parts": [(share, BLUE, "")]}
+                                              for fact, share in found["importance"].items() if share is not None]), wide=True))
+    put(style.main(style.rail(*rail_parts), style.board(panels)))
+    put(style.legend({"The model": BLUE, "The simple rule": VIOLET, "Other policies": NEUTRAL}))
+    put(style.quiet("Baseline: each job starts at once, alone. A batch pays the start-up of the server one time for all its jobs. "
+                    "The model learns from a planner that knows the real future, and picks one batch size at each decision. "
+                    "No policy may break a deadline: the hard rules stay in the scheduler. "
+                    f"Made {found['made_at'][:16].replace('T', ' ')} UTC by `python -m src.batch_model`."))
 
 
 # --- Screen: Checks -----------------------------------------------------------------------------------
@@ -980,7 +1116,7 @@ def data_screen(data: dict) -> None:
 
 
 # --- The page -----------------------------------------------------------------------------------------
-SCREEN_FUNCTIONS = dict(zip(SCREENS, [live_screen, savings_screen, checks_screen, fleet_screen, timeline_screen, replay_screen,
+SCREEN_FUNCTIONS = dict(zip(SCREENS, [live_screen, savings_screen, batching_screen, checks_screen, fleet_screen, timeline_screen, replay_screen,
                                       job_screen, data_screen], strict=True))
 
 

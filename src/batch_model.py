@@ -21,14 +21,16 @@ The jobs are INVENTED (`scheduler.make_jobs`). The prices and the carbon intensi
 """
 
 import argparse
+import json
 
 import numpy as np
 import pandas as pd
 
-from src.contracts import DATA_DIR
+from src.contracts import BATCHING_PATH, DATA_DIR
 from src.scheduler import (
     BATCH_SIZES,
     FEATURES,
+    GPUS_PER_SERVER,
     POLICIES,
     cheapest_batch,
     compare,
@@ -43,6 +45,8 @@ TEST_DAYS = 30
 TRAIN_SEED, TEST_SEED = 1, 0               # different invented jobs for training and for the test
 MODEL_NAME = "Best hour, the model picks the batch"
 RULE_NAME = "Best hour, cheapest batch (ours)"
+BASELINE_NAME = "At once, no batches"      # the first policy of POLICIES: the baseline of the app
+HINDSIGHT_NAME = "The same with a perfect forecast"
 
 MODEL_SETTINGS = {"objective": "multiclass", "num_class": len(BATCH_SIZES), "learning_rate": 0.05, "num_leaves": 16,
                   "min_child_samples": 50, "seed": 0, "num_threads": 1, "verbose": -1}
@@ -117,6 +121,36 @@ def importance(model) -> pd.Series:
     return (100 * gain / gain.sum()).sort_values(ascending=False)
 
 
+def _number(value) -> float | None:
+    """A number for JSON: a float, or None for a missing value (JSON has no NaN)."""
+    value = float(value)
+    return None if np.isnan(value) else value
+
+
+def result(train_world, test_world, test_jobs, totals: pd.DataFrame, sizes: pd.DataFrame, same: dict, model) -> dict:
+    """Return the numbers of one train-and-test run as a dict for data/batching.json (the app reads it)."""
+    def period(world) -> dict:
+        return {"first": world.hours[0].isoformat(), "last": world.hours[-1].isoformat(), "days": round(len(world.hours) / 24)}
+
+    return {
+        "made_at": pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds"),
+        "grid_is_mock": bool(test_world.is_mock),
+        "jobs_are_mock": True,  # the jobs of `make_jobs` are always invented
+        "train": period(train_world),
+        "test": period(test_world),
+        "jobs": len(test_jobs),
+        "servers": int(test_world.servers.sum()),
+        "gpus_per_server": GPUS_PER_SERVER,
+        "zones": list(test_world.zones),
+        "carbon_eur_per_kg": float(test_world.carbon_eur_per_kg),
+        "baseline": BASELINE_NAME, "rule": RULE_NAME, "model": MODEL_NAME, "hindsight": HINDSIGHT_NAME,
+        "policies": {name: {column: _number(value) for column, value in row.items()} for name, row in totals.iterrows()},
+        "batch_sizes": {name: {str(size): _number(share) for size, share in row.items()} for name, row in sizes.iterrows()},
+        "agreement": {key: _number(value) for key, value in same.items()},
+        "importance": {fact: _number(share) for fact, share in importance(model).head(8).items()},
+    }
+
+
 def load_policy() -> ModelPolicy:
     """Read the saved model and return it as a policy for `scheduler.simulate`."""
     import lightgbm as lgb
@@ -157,6 +191,9 @@ def main() -> None:
         print(f"\nRESULT: the model is cheaper than our rule by {-change:.2f} % on the test days.")
     else:
         print(f"\nRESULT: the model is NOT better than our rule on the test days ({change:+.2f} %). Use the rule.")
+
+    BATCHING_PATH.write_text(json.dumps(result(train_world, test_world, test_jobs, totals, sizes, same, model), indent=1))
+    print(f"\nThe numbers for the app: {BATCHING_PATH}. `python -m src.save_data` copies them to saved_data/.")
 
 
 if __name__ == "__main__":

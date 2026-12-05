@@ -10,6 +10,10 @@
 // So a jump in time needs no bookkeeping: draw the page again for the new `t`.
 //
 // There are about 9,000 jobs, so the bars are drawn on a canvas (one for each site), not as page elements.
+//
+// Batching (a button, off at the start): Python marks the small jobs that start together on cards next to each other
+// of one server, and what each saves (src/job_queue.py). With the button on, such jobs are one block in the batch
+// colour, and the totals use the costs with batching. The baseline never batches.
 
 const PAST_MIN = 3 * 60;      // minutes that stay visible to the left of the "now" line
 const WINDOW_MIN = 27 * 60;   // minutes that a site panel shows in total: the plan for the next 24 hours fits
@@ -94,6 +98,13 @@ export default function (component) {
     const site = Int16Array.from(raw.site), rows = Uint16Array.from(raw.rows);
     const start = new Float64Array(n), end = new Float64Array(n), isLate = new Uint8Array(n);
     const eur = new Float64Array(n + 1), co2 = new Float64Array(n + 1), moved = new Uint32Array(n + 1), late = new Uint32Array(n + 1);
+    // The same sums with batching. A strategy that cannot batch (the baseline) has the plain sums there.
+    const batch = raw.batch, batchSize = new Uint8Array(n), batchLast = new Uint8Array(n);
+    const eurBatch = new Float64Array(n + 1), co2Batch = new Float64Array(n + 1), inBatch = new Uint32Array(n + 1);
+    if (batch) {
+      batchSize.set(batch.size);
+      for (const j of batch.last) batchLast[j] = 1;
+    }
     for (const j of raw.late) isLate[j] = 1;
     let longest = 0;
     for (let j = 0; j < n; j++) {
@@ -104,12 +115,16 @@ export default function (component) {
       rows.subarray(firstCard[j], firstCard[j + 1]).sort();  // cards next to each other become one bar
       eur[j + 1] = eur[j] + raw.eur[j] * data.eur_step;
       co2[j + 1] = co2[j] + raw.co2_g[j] / 1000;
+      eurBatch[j + 1] = eurBatch[j] + (raw.eur[j] - (batch ? batch.eur[j] : 0)) * data.eur_step;
+      co2Batch[j + 1] = co2Batch[j] + (raw.co2_g[j] - (batch ? batch.co2_g[j] : 0)) / 1000;
+      inBatch[j + 1] = inBatch[j] + (batchSize[j] > 0 ? 1 : 0);
       moved[j + 1] = moved[j] + (placed && site[j] !== jobs.home[j] ? 1 : 0);
       late[j + 1] = late[j] + isLate[j];
     }
     const byStart = Uint32Array.from({ length: n }, (_, j) => j).sort((a, b) => (start[a] - start[b]) || 0);
     const sortedStart = Float64Array.from(byStart, (j) => start[j]);
-    return { key: raw.key, name: raw.name, site, rows, start, end, isLate, eur, co2, moved, late, longest, byStart, sortedStart };
+    return { key: raw.key, name: raw.name, site, rows, start, end, isLate, eur, co2, moved, late, longest, byStart, sortedStart,
+      canBatch: Boolean(batch), batchSize, batchLast, eurBatch, co2Batch, inBatch };
   }
   const films = data.strategies.map(prepare);
   const base = films[data.baseline];
@@ -119,6 +134,7 @@ export default function (component) {
   let t = Math.min(before.t || 0, endMin);
   let speed = before.speed || START_SPEED;
   let playing = before.playing ?? !calm;
+  let batching = Boolean(data.batching) && Boolean(before.batching);  // off at the start
   let visible = false;      // is the queue on the screen?
   let seeking = false;      // does the visitor drag the time slider?
   let dirty = true;         // must the page be drawn again?
@@ -145,12 +161,18 @@ export default function (component) {
     const steps = (rgb) => ({ solid: mix(rgb, 1), strong: mix(rgb, ALPHA.strong), pale: mix(rgb, ALPHA.pale), done: mix(rgb, ALPHA.done) });
     paint = {
       home: steps(fromHex(data.colours.home)), moved: steps(fromHex(data.colours.moved)),
+      batch: steps(fromHex(data.colours.batch || data.colours.moved)),
       ink: mix(ink, 1), quiet: mix(ink, 0.62), line: mix(ink, 0.16), hair: mix(ink, 0.07), band: mix(ink, 0.035),
       font: `10px ${getComputedStyle(root).fontFamily}`,
     };
     probe.remove();
   }
-  const colourOf = (j) => (film.site[j] === jobs.home[j] ? paint.home : paint.moved);
+  // Batching counts only for a strategy that can batch, and only while the button is on.
+  const batches = (one) => batching && one.canBatch;
+  const isBatched = (j) => batches(film) && film.batchSize[j] > 0;
+  const eurOf = (one) => (batches(one) ? one.eurBatch : one.eur);
+  const co2Of = (one) => (batches(one) ? one.co2Batch : one.co2);
+  const colourOf = (j) => (isBatched(j) ? paint.batch : film.site[j] === jobs.home[j] ? paint.home : paint.moved);
 
   // --- The fixed parts: buttons, numbers, site panels, legend -------------------------------
   function buildButtons(role, options, isPressed, onPick) {
@@ -250,6 +272,7 @@ export default function (component) {
     };
     entry("", paint.home.solid, "Job at its home site");
     entry("", paint.moved.solid, "Job moved here from another site");
+    if (batching) entry("", paint.batch.solid, "Small jobs in one batch (one start-up)");
     entry("", paint.home.pale, "Planned");
     entry("", paint.home.done, "Finished");
     entry("is-now", "", "Now");
@@ -315,7 +338,8 @@ export default function (component) {
       for (let a = firstCard[j], last = firstCard[j + 1]; a < last;) {
         let b = a + 1;
         while (b < last && film.rows[b] === film.rows[b - 1] + 1) b++;  // cards next to each other: one bar
-        const y = film.rows[a] * ROW_PX, height = (b - a) * ROW_PX - GAP_PX;
+        const gap = isBatched(j) && !film.batchLast[j] ? 0 : GAP_PX;  // the rows of one batch touch: one block
+        const y = film.rows[a] * ROW_PX, height = (b - a) * ROW_PX - gap;
         if (x0 < xNow) {  // the part behind the "now" line
           ctx.fillStyle = end > t ? colour.strong : colour.done;
           ctx.fillRect(x0, y, Math.min(x1, xNow) - x0, height);
@@ -351,10 +375,11 @@ export default function (component) {
   }
 
   function drawNumbers(arrived, started, running) {
-    const cost = film.eur[arrived], baseCost = base.eur[arrived], co2 = film.co2[arrived], baseCo2 = base.co2[arrived];
+    const cost = eurOf(film)[arrived], baseCost = eurOf(base)[arrived], co2 = co2Of(film)[arrived], baseCo2 = co2Of(base)[arrived];
     setText(numbers.jobs.amount, whole.format(arrived));
     setText(numbers.jobs.unit, `of ${whole.format(n)}`);
-    setText(numbers.jobs.note, `${whole.format(film.moved[arrived])} moved · ${whole.format(film.late[arrived])} missed the deadline rule`);
+    setText(numbers.jobs.note, `${whole.format(film.moved[arrived])} moved · ${whole.format(film.late[arrived])} missed the deadline rule`
+      + (batches(film) ? ` · ${whole.format(film.inBatch[arrived])} in batches` : ""));
     const against = (tile, value, baseValue) => {
       const change = baseValue > 0 ? Math.round((value / baseValue - 1) * 100) : 0;
       tile.note.className = "jq-number-note" + (film === base || change === 0 ? "" : change < 0 ? " is-good" : " is-bad");
@@ -370,9 +395,10 @@ export default function (component) {
     const saved = baseCost - cost;
     setText(numbers.saved.amount, whole.format(saved));
     setText(numbers.saved.unit, "EUR");
+    const withBatching = batches(film) ? " · with batching" : "";
     setText(numbers.saved.note, film === base ? "Pick a router to see its saving"
-      : data.scale ? `x ${data.scale.factor.toFixed(1)} = ${whole.format(saved * data.scale.factor)} EUR at ${whole.format(data.scale.gpus)} GPUs (estimate)`
-      : `The baseline costs ${whole.format(baseCost)} EUR`);
+      : data.scale ? `x ${data.scale.factor.toFixed(1)} = ${whole.format(saved * data.scale.factor)} EUR at ${whole.format(data.scale.gpus)} GPUs (estimate)${withBatching}`
+      : `The baseline costs ${whole.format(baseCost)} EUR${withBatching}`);
     setText(part("waiting").firstElementChild, whole.format(arrived - started));
     setText(root.querySelector('[data-role="running"]'), `${jobsText(running)} on ${gpuText(busy.reduce((sum, count) => sum + count, 0))}`);
     setText(root.querySelector('[data-role="finished"]'), jobsText(started - running));
@@ -471,8 +497,11 @@ export default function (component) {
       jobs.home[j] === site ? `Runs at its home site, ${city(site)}, on ${gpuText(jobs.gpus[j])} (${band.name})`
         : `Home ${city(jobs.home[j])}. Moved to ${city(site)}, on ${gpuText(jobs.gpus[j])} (${band.name})`,
       `Arrived ${clockText(jobs.arrive[j]).date} ${clockText(jobs.arrive[j]).time}. Starts ${clockText(film.start[j]).date} ${clockText(film.start[j]).time}. Runs ${lengthText(film.end[j] - film.start[j])}.`,
-      `${eurText(film.eur[j + 1] - film.eur[j])} · ${co2Text(film.co2[j + 1] - film.co2[j])}`,
+      `${eurText(eurOf(film)[j + 1] - eurOf(film)[j])} · ${co2Text(co2Of(film)[j + 1] - co2Of(film)[j])}`,
     ];
+    if (isBatched(j)) {
+      lines.push(`In a batch of ${film.batchSize[j]} small jobs that start together. Saves ${eurText((film.eur[j + 1] - film.eur[j]) - (film.eurBatch[j + 1] - film.eurBatch[j]))}.`);
+    }
     tip.replaceChildren(make("b", "", data.classes[jobs.class[j]]), ...lines.map((line) => make("div", "", line)));
     if (film.isLate[j]) tip.append(make("div", "is-bad", "Missed the deadline rule"));
     const box = root.getBoundingClientRect();
@@ -529,8 +558,13 @@ export default function (component) {
   const kind = part("kind");
   const mock = [data.jobs_are_mock && "MOCK jobs", data.grid_is_mock && "MOCK prices and grid carbon"].filter(Boolean);
   kind.classList.toggle("is-mock", mock.length > 0);
-  kind.textContent = mock.length ? `${mock.join(" and ")}: invented data. No number here is real.`
-    : "A film of the result files. Real jobs, prices and grid carbon. Assumed fleet.";
+  function showKind() {
+    const plain = mock.length ? `${mock.join(" and ")}: invented data. No number here is real.`
+      : "A film of the result files. Real jobs, prices and grid carbon. Assumed fleet.";
+    const gain = data.batching ? (data.batching.gain * 100).toFixed(1) : "";
+    setText(kind, batching ? `${plain} Batching is an estimate: the batch model saved ${gain} % on top of good hours in its own `
+      + `${data.batching.test_days}-day test, and the film spreads that share over the jobs in batches. The baseline never batches.` : plain);
+  }
   seek.max = String(Math.ceil(endMin / data.slot_min) * data.slot_min);
   seek.step = String(data.slot_min);
 
@@ -543,6 +577,20 @@ export default function (component) {
     dirty = true;
     wake();
   });
+  const batchingGroup = root.querySelector('[data-role="batching"]');
+  batchingGroup.hidden = !data.batching;
+  if (data.batching) {
+    buildButtons("batching", [[false, "One by one"], [true, "Batching"]], (value) => value === batching, (value) => {
+      batching = value;
+      buildLegend();
+      showKind();
+      shownArrived = -1;
+      tip.hidden = true;
+      dirty = true;
+      wake();
+    });
+  }
+  showKind();
   buildNumbers();
   buildBoard();
   buildLegend();
@@ -561,7 +609,7 @@ export default function (component) {
   function stop() {
     if (root.jqStop !== stop) return;  // a newer film runs already
     root.jqStop = null;
-    root.jqState = { t, speed, playing, strategy: film.key };
+    root.jqState = { t, speed, playing, strategy: film.key, batching };
     cancelAnimationFrame(frame);
     sizes.disconnect();
     onScreen.disconnect();

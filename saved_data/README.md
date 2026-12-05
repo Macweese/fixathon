@@ -9,6 +9,7 @@ With these files, the app starts at once: no downloads, no API limits, no waitin
 | `jobs.parquet` | The same jobs in the format of the router, with a class, a deadline and a home site (our rules) |
 | `placements.parquet` | Where and when each strategy runs each job, and what it costs |
 | `results.json` | The totals that the app shows, the carbon price and the numbers of the cost model |
+| `batching.json` | The totals of the batch scheduler and its model on 30 test days (screen "Batching"). The jobs are invented; the prices and the carbon intensity are real. Made by `python -m src.batch_model`. |
 
 ## Where the data comes from
 

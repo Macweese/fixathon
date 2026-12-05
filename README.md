@@ -59,6 +59,18 @@ To put your results into the saved copy (only if the team agrees, because the nu
 python -m src.save_data
 ```
 
+### The screen "Batching"
+
+The screen "Batching" shows a second model, tested apart from the router: the batch scheduler groups small jobs into batches of 1, 2, 4 or 8. It reads `batching.json` (in `data/`, else in `saved_data/`). To make it again:
+
+```bash
+python -m src.build_grid
+python -m src.forecast --days 180
+python -m src.batch_model
+```
+
+The last command trains the model on the older days and tests it on the newest 30 days (about 20 minutes). It writes `data/batching.json`. `python -m src.save_data` copies it to `saved_data/`. Details and the findings are in [docs/research/L6.md](docs/research/L6.md).
+
 ## The files
 
 | File | What it does |
@@ -77,6 +89,8 @@ python -m src.save_data
 | `src/wear_cost.py` | The wear cost: a Weibull failure curve, fitted to the Titan GPU data |
 | `src/cost.py` | The cost of one placement: electricity + carbon + wear + move, in EUR |
 | `src/schedule.py` | The scheduler and the four strategies. Writes the result files. |
+| `src/scheduler.py`, `src/cluster.py` | The batch scheduler: groups small jobs into batches and plans a site, a server and a start hour for each batch (invented jobs, hourly grid of the first design) |
+| `src/batch_model.py` | Trains and tests the model that picks the batch size (LightGBM). Writes `data/batching.json` for the screen "Batching". |
 | `src/capacity.py` | Counts the new GPUs that the owners must buy, alone and as one pool |
 | `src/crosszone.py` | Replays one job on an old card and on a new card over a real day |
 | `src/save_data.py` | Checks the result files and copies them to `saved_data/` |

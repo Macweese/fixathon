@@ -31,6 +31,7 @@
 .jq-play .jq-icon-play, .jq.is-paused .jq-play .jq-icon-pause { display: none; }
 .jq.is-paused .jq-play .jq-icon-play { display: block; }
 .jq-group { display: flex; flex-wrap: wrap; padding: 2px; background: var(--soft); border-radius: 8px; }
+.jq-group[hidden] { display: none; }
 .jq-group button[aria-pressed="true"] {
   color: var(--ink); font-weight: 600; background: var(--st-background-color);
   box-shadow: 0 0 0 1px var(--line);
