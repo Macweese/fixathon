@@ -1,0 +1,37 @@
+<!-- The fixed parts of the live job queue. job_queue.js fills the empty parts. -->
+<section class="jq" aria-label="Live job queue">
+  <div class="jq-bar">
+    <button class="jq-play" type="button">
+      <svg class="jq-icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h3v11H4zM9 2.5h3v11H9z"/></svg>
+      <svg class="jq-icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.2v11.6L13.5 8z"/></svg>
+    </button>
+    <div class="jq-group" data-role="speed" role="group" aria-label="Speed"></div>
+    <div class="jq-group" data-role="strategy" role="group" aria-label="Strategy"></div>
+    <div class="jq-clock"><span class="jq-clock-date"></span><span class="jq-clock-time"></span><span class="jq-clock-zone">UTC</span></div>
+  </div>
+  <p class="jq-kind"></p>
+
+  <div class="jq-numbers"></div>
+
+  <div class="jq-main">
+    <div class="jq-queue">
+      <div class="jq-heading">Queue</div>
+      <div class="jq-waiting"><b></b><span>jobs wait for their start</span></div>
+      <dl class="jq-states">
+        <dt>Running</dt><dd data-role="running"></dd>
+        <dt>Finished</dt><dd data-role="finished"></dd>
+      </dl>
+      <div class="jq-heading">Just arrived <span class="jq-count"></span></div>
+      <ol class="jq-cards"></ol>
+      <p class="jq-more"></p>
+    </div>
+    <div class="jq-board"></div>
+  </div>
+
+  <div class="jq-legend"></div>
+  <input class="jq-seek" type="range" min="0" aria-label="Position in the week">
+  <p class="jq-status"></p>
+
+  <div class="jq-flights" aria-hidden="true"></div>
+  <div class="jq-tip" hidden></div>
+</section>

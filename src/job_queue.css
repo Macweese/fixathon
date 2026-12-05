@@ -1,0 +1,115 @@
+/* The look of the live job queue.
+   The colours and the font come from the Streamlit theme (the --st-... values), so the queue follows
+   the light and the dark page. job_queue.js draws the bars of the jobs on one canvas for each site. */
+
+.jq {
+  --ink: var(--st-text-color);
+  --quiet: color-mix(in srgb, var(--st-text-color) 62%, transparent);
+  --line: var(--st-border-color);
+  --soft: var(--st-secondary-background-color);
+  container: jq / inline-size;
+  position: relative;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--st-background-color);
+  color: var(--ink);
+  font: 13px/1.35 var(--st-font);
+}
+.jq *, .jq *::before { box-sizing: border-box; }
+
+/* --- The controls ------------------------------------------------------------------------ */
+.jq-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.jq button {
+  font: inherit; color: var(--quiet); background: none; border: 0; cursor: pointer;
+  height: 28px; padding: 0 10px; border-radius: 6px; white-space: nowrap;
+}
+.jq button:hover { color: var(--ink); }
+.jq button:focus-visible, .jq-seek:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.jq-play { width: 32px; height: 32px; padding: 0; border: 1px solid var(--line); border-radius: 50%; display: grid; place-items: center; }
+.jq-play svg { width: 14px; height: 14px; fill: var(--ink); }
+.jq-play .jq-icon-play, .jq.is-paused .jq-play .jq-icon-pause { display: none; }
+.jq.is-paused .jq-play .jq-icon-play { display: block; }
+.jq-group { display: flex; flex-wrap: wrap; padding: 2px; background: var(--soft); border-radius: 8px; }
+.jq-group button[aria-pressed="true"] {
+  color: var(--ink); font-weight: 600; background: var(--st-background-color);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.jq-clock { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.jq-clock-date, .jq-clock-zone { color: var(--quiet); }
+.jq-clock-time { font-size: 18px; font-weight: 600; margin: 0 6px 0 8px; }
+.jq-kind { margin: 8px 0 0; color: var(--quiet); font-size: 12px; }
+.jq-kind.is-mock { color: var(--st-red-text-color); font-weight: 600; }
+
+/* --- The four numbers -------------------------------------------------------------------- */
+.jq-numbers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 14px 0 16px; }
+.jq-number { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.jq-number-label, .jq-number-note { color: var(--quiet); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jq-number-value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; margin: 2px 0; white-space: nowrap; }
+.jq-number-value small { font-size: 12px; font-weight: 400; color: var(--quiet); margin-left: 4px; }
+.jq-number-note.is-good { color: var(--st-green-text-color); }
+.jq-number-note.is-bad { color: var(--st-red-text-color); }
+
+/* --- The queue ----------------------------------------------------------------------------- */
+.jq-main { display: grid; grid-template-columns: 172px minmax(0, 1fr); gap: 20px; }
+.jq-heading { font-weight: 600; margin-bottom: 6px; }
+.jq-count { color: var(--quiet); font-weight: 400; margin-left: 4px; font-variant-numeric: tabular-nums; }
+.jq-waiting b { display: block; font-size: 28px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.jq-waiting span { color: var(--quiet); font-size: 12px; }
+.jq-states { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 10px 0 18px; font-size: 12px; }
+.jq-states dt { color: var(--quiet); }
+.jq-states dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.jq-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; min-height: 28px; }
+.jq-card {
+  display: flex; justify-content: space-between; gap: 8px; height: 26px; padding: 0 8px; line-height: 26px; font-size: 12px;
+  background: var(--soft); border-left: 3px solid var(--c); border-radius: 4px; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.jq-card span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.jq-card span:last-child { color: var(--quiet); }
+.jq-more { margin: 6px 0 0; min-height: 16px; color: var(--quiet); font-size: 12px; }
+
+/* --- The board: one panel for each site, one row for each card ----------------------------- */
+.jq-board { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; align-content: start; min-width: 0; }
+.jq-site { min-width: 0; }
+.jq-site-head { display: flex; align-items: baseline; gap: 8px; height: 22px; font-size: 12px; white-space: nowrap; overflow: hidden; }
+.jq-site-name { font-size: 13px; font-weight: 600; }
+.jq-site-zone, .jq-site-grid, .jq-site-load { color: var(--quiet); font-variant-numeric: tabular-nums; }
+.jq-site-grid { margin-left: auto; }
+.jq-site-load { display: flex; align-items: center; gap: 6px; min-width: 76px; justify-content: flex-end; }
+.jq-meter { width: 32px; height: 4px; border-radius: 2px; background: var(--soft); overflow: hidden; flex: none; }
+.jq-meter i { display: block; height: 100%; background: var(--ink); transform-origin: left; transform: scaleX(0); }
+.jq-site-body { display: grid; grid-template-columns: 46px minmax(0, 1fr); border-top: 1px solid var(--line); }
+.jq-types { display: flex; flex-direction: column; color: var(--quiet); font-size: 9px; line-height: 1; }
+.jq-types span { display: flex; align-items: center; overflow: hidden; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.jq-canvas { display: block; width: 100%; }
+
+.jq-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 12px 0 0; color: var(--quiet); font-size: 12px; }
+.jq-legend span { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.jq-legend i { width: 14px; height: 6px; border-radius: 1px; background: var(--c); }
+.jq-legend i.is-now { width: 1px; height: 12px; margin: 0 6px; background: var(--ink); }
+
+/* --- Below the board ----------------------------------------------------------------------- */
+.jq-seek { display: block; width: 100%; height: 16px; margin: 10px 0 0; accent-color: var(--ink); cursor: pointer; }
+.jq-status { margin: 6px 0 0; min-height: 18px; color: var(--quiet); font-size: 12px; }
+
+/* --- A job that flies from the queue to its site, and the hover box ------------------------ */
+.jq-flights { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.jq-flight { position: absolute; left: 0; top: 0; width: 14px; height: 6px; border-radius: 2px; background: var(--c); transform-origin: 0 0; }
+.jq-tip {
+  position: absolute; z-index: 2; pointer-events: none; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--st-background-color); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); font-size: 12px; white-space: nowrap;
+}
+.jq-tip b { display: block; font-size: 13px; margin-bottom: 2px; }
+.jq-tip div { color: var(--quiet); }
+.jq-tip div.is-bad { color: var(--st-red-text-color); }
+
+/* On a narrow page the sites are below each other, and the queue goes above the board. */
+@container jq (max-width: 940px) {
+  .jq-board { grid-template-columns: minmax(0, 1fr); }
+}
+@container jq (max-width: 680px) {
+  .jq-main { grid-template-columns: minmax(0, 1fr); }
+  .jq-cards { flex-direction: row; flex-wrap: wrap; }
+  .jq-numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .jq-site-grid { display: none; }
+}

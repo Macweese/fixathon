@@ -1,16 +1,20 @@
 # fixathon
 
-A tool that helps a customer pick the best data center for a compute job.
-"Best" means a balance of three things: price, carbon emissions and hardware wear.
+An idle-GPU compute router.
+It sends each compute job to a GPU that already exists and is idle.
+It picks the site and the hour where the sum of electricity, carbon and hardware wear is lowest.
+We submit to Track 2A (ABB, Reinvent Industrial Processes).
 
 ## Start here
 
-1. [docs/SETUP.md](docs/SETUP.md) - how to set up Git and how we work together.
-2. [docs/PLAN.md](docs/PLAN.md) - what we build, and the list of tasks.
-3. [docs/AI_AGENTS.md](docs/AI_AGENTS.md) - the AI agents that research, build and review, and how to make the task board.
-4. [docs/AUTOMATION.md](docs/AUTOMATION.md) - the workflows that run on GitHub by themselves: tests, review, and CI failure reports.
-5. [docs/SUBMISSION.md](docs/SUBMISSION.md) - what we hand in, the deadline (Saturday 16:00) and the plan for Saturday.
-6. [docs/PITCH.md](docs/PITCH.md) - the pitch, the text for the video, and the questions that a judge can ask.
+1. [docs/DESIGN.md](docs/DESIGN.md) - the design. It is the source of truth.
+2. [docs/PIVOT.md](docs/PIVOT.md) - what changed from the first design, and the assumptions that we made.
+3. [docs/PITCH.md](docs/PITCH.md) - the pitch, the result, the text for the video, and the questions that a judge can ask.
+4. [docs/SUBMISSION.md](docs/SUBMISSION.md) - what we hand in, the deadline (Saturday 16:00) and the plan for Saturday.
+5. [docs/SETUP.md](docs/SETUP.md) - how to set up Git and how we work together.
+6. [docs/AI_AGENTS.md](docs/AI_AGENTS.md) and [docs/AUTOMATION.md](docs/AUTOMATION.md) - the AI agents and the workflows on GitHub.
+
+[docs/PLAN.md](docs/PLAN.md) is the plan of the first design. It is history.
 
 ## Run it
 
@@ -20,53 +24,68 @@ Do the setup in [docs/SETUP.md](docs/SETUP.md) first (Part 1, Step 5). Then:
 streamlit run app.py
 ```
 
-The app starts with a saved copy of real data: 4 November to 3 December 2026. The copy is in the folder `saved_data/`. You do not need to download anything.
+The app starts with a saved copy of the results in the folder `saved_data/`. You do not need to download anything.
+The copy has one week of real jobs (23 to 29 November 2026) and real grid data (4 November to 3 December 2026).
 
-To get newer data, run these, in this order:
+The app reads the folder `data/` first. If `data/` does not have the four router files, it reads `saved_data/`.
+
+**If the numbers in the app are not the numbers in the pitch:** you have other files in `data/`. Delete `data/slots.parquet`, `data/jobs.parquet`, `data/placements.parquet` and `data/results.json`. Then the app reads the saved copy.
+
+## Make the results again
+
+Run these in this order. Each one saves its network responses in `data/cache/`, so a second run is fast.
 
 ```bash
-python -m src.build_grid --days 365
+python -m src.build_grid --slots
 ```
+
+This gets the prices, the generation and the temperature for the eight zones, in 15-minute slots.
 
 ```bash
-python -m src.forecast --days 30
+python -m src.jobs
 ```
+
+This builds one week of jobs from the Alibaba GPU trace. The first run downloads about 500 MB. You can skip this command: the week is also in `saved_data/trace_week.parquet`.
 
 ```bash
-python -m src.replay
+python -m src.schedule
 ```
 
-The first command takes about 5 minutes. It saves each response in `data/cache/`, so a second run is fast.
+This places every job with four strategies and writes the result files. It also runs the checks that the app shows: the eight ways to place the large job owners, other move costs, other random draws and one lever at a time. It takes about 10 minutes. It reads the carbon price of today. If it cannot read it, it uses a saved price and says so.
 
-To get the data of the pitch again, add an end date to the first command: `python -m src.build_grid --days 365 --end 2026-12-04`.
-
-On a Mac, the second command can stop with an error that names `libomp`. The forecast model (LightGBM) needs this library. Install it with `brew install libomp`. The app does not need it: the app reads the forecast from a file.
-
-The app reads the folder `data/` first. If `data/` has no files, it reads `saved_data/`. If that is also empty, it shows MOCK data with a red warning.
-
-**If the numbers in the app are not the numbers in the pitch:** you have old files in `data/`. Run `python -m src.replay` again, or delete the `.parquet` files in `data/`.
-
-To put your newer data into the saved copy (only if the team agrees, because the numbers in the pitch change):
+To put your results into the saved copy (only if the team agrees, because the numbers in the pitch change):
 
 ```bash
 python -m src.save_data
 ```
 
+## The files
+
 | File | What it does |
 |---|---|
-| `app.py` | The app: inputs, the best site, charts, the replay results |
+| `app.py`, `src/views.py` | The app. Its screens: Live (the job queue), Savings, Checks, Fleet, Timeline, Replay, Job and Data. The buttons at the top choose one. |
+| `src/job_queue.py` | The data of the live job queue: a film of the result files. The real jobs arrive one after the other. Each site has one row for each of its cards. |
+| `src/job_queue.html`, `.css`, `.js` | The animation of the job queue in the browser. It only draws. It decides nothing. |
+| `src/style.py`, `.streamlit/config.toml` | The look of the app: the colours, the light and the dark theme, and the parts of a screen (tiles, panels, bars, tables). Every screen has the layout of the live job queue. |
+| `src/contracts.py` | The shared table formats, constants and small formulas. Other files are built against it. |
 | `src/build_grid.py` | Gets the real prices, generation and temperature. Calculates the carbon intensity. |
-| `src/forecast.py` | Forecasts the carbon intensity of the next day (LightGBM) |
-| `src/as_of_check.py` | Makes the forecast test again with the data as it was at each decision time (the API parameter `as_of`) |
-| `src/wear.py` | The hardware wear model: a table of failure rates, counted from the Titan GPU data |
-| `config/wear_table.csv` | The table of failure rates. `python -m src.wear` makes it again. |
-| `src/rank.py` | Ranks every site and start hour for one job |
-| `src/replay.py` | Compares the strategies over the last 30 days, with invented jobs |
-| `src/save_data.py` | Writes the small copy of real data into `saved_data/` |
+| `src/jobs.py` | Reads one week of real jobs from the Alibaba GPU trace and gives each job a class and a deadline (our rules) |
+| `src/owners.py` | Gives each user of the trace a home site (our rule) |
+| `src/fleet.py` | Writes the GPU spec table (real values) and the fleet and site tables (invented) in `config/`. Every site has the same cards. The mix of cards follows the real cluster of the job trace. |
+| `src/pue.py` | Cooling: the PUE of a site for an outside temperature |
+| `src/carbon_price.py` | Reads the EU carbon price |
+| `src/wear_cost.py` | The wear cost: a Weibull failure curve, fitted to the Titan GPU data |
+| `src/cost.py` | The cost of one placement: electricity + carbon + wear + move, in EUR |
+| `src/schedule.py` | The scheduler and the four strategies. Writes the result files. |
+| `src/capacity.py` | Counts the new GPUs that the owners must buy, alone and as one pool |
+| `src/crosszone.py` | Replays one job on an old card and on a new card over a real day |
+| `src/save_data.py` | Checks the result files and copies them to `saved_data/` |
+| `src/forecast.py`, `src/baseline.py`, `src/as_of_check.py` | The carbon forecast of the first design (LightGBM, five zones). The router does not use it. |
+| `src/wear.py`, `src/titan.py`, `config/wear_table.csv` | The Titan failure table. `src/wear_cost.py` fits its curve to this table. |
 | `docs/DATA_NOTES.md` | What we checked about the data, and its limits |
-| `docs/research/` | The findings and open risks for each long job |
+| `docs/research/` | The findings of the first design |
 | `docs/deck/` | A PowerPoint copy of the pitch deck. [docs/SUBMISSION.md](docs/SUBMISSION.md) says how to make the Google Slides deck. |
-| `docs/video/` | A draft of the demo video, with a computer voice. [docs/SUBMISSION.md](docs/SUBMISSION.md) says how to record our own video. |
+| `docs/video/` | A draft of the demo video. [docs/SUBMISSION.md](docs/SUBMISSION.md) says how to record our own video. |
 
 Run the tests:
 

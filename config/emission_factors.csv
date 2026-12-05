@@ -29,3 +29,8 @@ other,SE-SE3,258,1,electricity_maps,Value of Electricity Maps for unknown fuel i
 other_renewable,all,230,1,ipcc_proxy,IPCC value for biomass
 hydro_pumped_storage,all,0,0,assumption,Storage: not counted
 energy_storage,all,0,0,assumption,Storage: not counted
+other,SE-SE1,258,1,electricity_maps,Same value and basis as the SE-SE3 row. Checked in config/zones/SE-SE1.yaml of Electricity Maps
+other,SE-SE2,258,1,electricity_maps,Same value and basis as the SE-SE3 row. Checked in config/zones/SE-SE2.yaml of Electricity Maps
+other,SE-SE4,258,1,electricity_maps,Same value and basis as the SE-SE3 row. Checked in config/zones/SE-SE4.yaml of Electricity Maps
+fossil_peat,all,820,1,ipcc_proxy,IPCC value for coal. Electricity Maps counts peat as coal too (electricitymap/contrib/parsers/ENTSOE.py). Only Finland reports it
+undeclared_psrtype,all,700,1,assumption,Fuel that is not declared at ENTSO-E. Treated like `other`. Only Finland reports it
