@@ -63,10 +63,10 @@ python -m src.save_data
 
 | File | What it does |
 |---|---|
-| `app.py`, `src/views.py` | The app: savings, live job queue, timeline, cross-zone replay, one job, and what is real |
+| `app.py`, `src/views.py` | The app. Its screens: Live (the job queue), Savings, Checks, Fleet, Timeline, Replay, Job and Data. The buttons at the top choose one. |
 | `src/job_queue.py` | The data of the live job queue: a film of the result files. The real jobs arrive one after the other. Each site has one row for each of its cards. |
 | `src/job_queue.html`, `.css`, `.js` | The animation of the job queue in the browser. It only draws. It decides nothing. |
-| `src/style.py`, `.streamlit/config.toml` | The look of the app: the colours of the charts, and the light and the dark theme |
+| `src/style.py`, `.streamlit/config.toml` | The look of the app: the colours, the light and the dark theme, and the parts of a screen (tiles, panels, bars, tables). Every screen has the layout of the live job queue. |
 | `src/contracts.py` | The shared table formats, constants and small formulas. Other files are built against it. |
 | `src/build_grid.py` | Gets the real prices, generation and temperature. Calculates the carbon intensity. |
 | `src/jobs.py` | Reads one week of real jobs from the Alibaba GPU trace and gives each job a class and a deadline (our rules) |

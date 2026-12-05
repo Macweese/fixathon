@@ -7,8 +7,12 @@ build) or from saved_data/ (the copy in Git):
     slots.parquet, jobs.parquet, placements.parquet, results.json
 Build them with:  python -m src.build_grid --slots   and   python -m src.schedule
 
-Screens (tabs): Savings, Live job queue, Timeline, Cross-zone replay, One job, What is real and what is assumed.
-The look of the page is in .streamlit/config.toml and src/style.py.
+Screens: Live, Savings, Checks, Fleet, Timeline, Replay, Job, Data.
+The buttons at the top choose one screen. Only that screen is made, so the page stays fast.
+
+Every screen has the layout of the live job queue, from top to bottom:
+a bar with buttons, one quiet line, four number tiles, panels, a legend, one quiet line.
+The parts are made in src/style.py. The colours are in src/style.py and .streamlit/config.toml.
 The design is in docs/DESIGN.md. The table formats are in part 2 of src/contracts.py.
 """
 
@@ -21,25 +25,24 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from src import contracts, job_queue, views
+from src import contracts, job_queue, style, views
 from src.contracts import DEMO_END, DEMO_START, REFERENCE_CARD, SPEED_COLUMN, STRATEGIES, Params
 from src.cost import SLOT
 from src.crosszone import COST_PARTS as REPLAY_PARTS
 from src.crosszone import cross_zone_replay
 from src.fleet import CARD_GROUP, TRACE_GROUP, mix_shares
 from src.pue import FREE_BELOW_C, MECH_ABOVE_C
-from src.style import COLOURS, PAGE_CSS, page_mode
-from src.views import CLASS_LABELS, STRATEGY_LABELS, fmt_eur, fmt_number
+from src.views import CLASS_LABELS, COST_PARTS, STRATEGY_LABELS, fmt_number
 
 st.set_page_config(page_title="Idle-GPU router", layout="wide")
-st.html(PAGE_CSS)
 
-# --- Colours: one fixed colour for each thing, the same in all charts (checked for colour blindness) ---
+# --- Colours: one fixed colour for each thing, the same on all screens (checked for colour blindness) ---
 # The page has a light and a dark look. Each look has its own step of the same colours (src/style.py).
-MODE = page_mode(st.context.theme.type)
-LOOK = COLOURS[MODE]
+MODE = style.page_mode(st.context.theme.type)
+LOOK = style.COLOURS[MODE]
+st.html(style.page_css(MODE))
 BLUE, ORANGE, AQUA, YELLOW, MAGENTA, VIOLET = (LOOK[name] for name in ("blue", "orange", "aqua", "yellow", "magenta", "violet"))
-INK, INK_SOFT, GRID, AXIS, SURFACE, NEUTRAL = (LOOK[name] for name in ("ink", "ink_soft", "grid", "axis", "surface", "neutral"))
+INK, INK_SOFT, GRID, AXIS, SURFACE, NEUTRAL, BAD = (LOOK[name] for name in ("ink", "ink_soft", "grid", "axis", "surface", "neutral", "bad"))
 ON_STRONG, ON_PALE = LOOK["on_strong"], LOOK["on_pale"]  # text inside a bar
 CLEAR = "rgba(0,0,0,0)"  # no fill: the chart shows the page behind it
 PART_COLOUR = {"Electricity": BLUE, "Carbon price": ORANGE, "Wear": AQUA, "Moving data": YELLOW}
@@ -47,10 +50,12 @@ CARD_TYPE_COLOUR = {"H100": BLUE, "A100": ORANGE, "V100": AQUA, "RTX4090": YELLO
 CLASS_COLOUR = {"training": BLUE, "fine_tuning": ORANGE, "batch_inference": AQUA, "online_inference": YELLOW}
 ORIGIN_COLOUR = {"Job of this site": BLUE, "Moved here from another site": ORANGE}
 OPTION_COLOUR = {"old card": MAGENTA, "new card": VIOLET}
-FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif'
+FONT = '"Source Sans", "Source Sans Pro", sans-serif'  # the font of the page
 
-TABS = ["Savings", "Live job queue", "Timeline", "Cross-zone replay", "One job", "What is real, what is assumed"]
+SCREENS = ["Live", "Savings", "Checks", "Fleet", "Timeline", "Replay", "Job", "Data"]
 BUILD_HINT = "Run `python -m src.build_grid --slots` and then `python -m src.schedule`."
+HOUR = pd.Timedelta(hours=1)
+WEEK_HOURS = (DEMO_END - DEMO_START) / HOUR
 
 
 # --- Data: each file is read one time. A file that changes on disk is read again. -------------------
@@ -95,479 +100,495 @@ def model_params(results: dict) -> Params:
     return Params(**{name: value for name, value in results.get("params", {}).items() if name in names})
 
 
-# --- Charts: one look for all of them ------------------------------------------------------------
-def style(fig: go.Figure, height: int, legend_right: bool = False, right: int = 30) -> go.Figure:
-    """Give a chart the shared look: no background, thin grey grid, legend on top, room for the axis labels.
+@st.cache_data(show_spinner=False)
+def site_use(strategy: str, changed: tuple, _data: dict) -> pd.DataFrame:
+    """Return one row for each site: how one strategy uses its cards.
 
-    `legend_right` puts the legend at the top right. Use it when the chart has titles at the top left.
+    Columns: jobs (the jobs that run there), moved_in (the jobs that come from another site),
+    busy (the share of the card-hours of the week in which a card of the site runs a job).
     """
-    legend = {"orientation": "h", "yanchor": "bottom", "y": 1.03, "title_text": "", "traceorder": "normal",
-              "font": {"color": INK_SOFT}, "x": 1 if legend_right else 0, "xanchor": "right" if legend_right else "left"}
-    fig.update_layout(
-        template="none", height=height, paper_bgcolor=CLEAR, plot_bgcolor=CLEAR,
-        font={"family": FONT, "size": 13, "color": INK}, margin={"l": 10, "r": right, "t": 50, "b": 10},
-        legend=legend, hoverlabel={"bgcolor": SURFACE, "bordercolor": AXIS, "font": {"family": FONT, "color": INK}},
-    )
-    axis = {"gridcolor": GRID, "linecolor": AXIS, "zeroline": False, "automargin": True, "ticks": "",
-            "tickfont": {"color": INK_SOFT, "size": 12}, "title_font": {"color": INK_SOFT, "size": 12}, "title_standoff": 10}
-    fig.update_xaxes(**axis)
-    fig.update_yaxes(**axis)
-    # The titles of the small charts inside one figure: at the top left of each of them.
-    fig.update_annotations(selector={"yanchor": "bottom", "showarrow": False, "xref": "paper"},
-                           font={"family": FONT, "size": 13, "color": INK})
-    return fig
+    placements, jobs, fleet = _data["placements"], _data["jobs"], _data["fleet"]
+    rows = placements[(placements["strategy"] == strategy) & (placements["site"] != "")]
+    home = rows["job"].map(jobs.set_index("job")["home_site"])
+    # Count only the hours inside the week, like the busy share in results.json (src/schedule.py).
+    inside = (rows["end_ts"].clip(upper=DEMO_END) - rows["start_ts"].clip(lower=DEMO_START)).clip(lower=pd.Timedelta(0))
+    use = pd.DataFrame({"jobs": 1, "moved_in": (home != rows["site"]).astype(int),
+                        "card_hours": inside / HOUR * rows["cards"].map(len)}).groupby(rows["site"]).sum()
+    use = use.reindex(fleet["site"].unique(), fill_value=0)
+    use["busy"] = use["card_hours"] / (fleet.groupby("site").size() * WEEK_HOURS)
+    return use
 
 
-def show(fig: go.Figure, key: str) -> None:
-    """Put a chart on the page."""
-    st.plotly_chart(fig, width="stretch", theme=None, key=key, config={"displayModeBar": False})
+# --- Small parts of the page ------------------------------------------------------------------------
+def put(*parts: str) -> None:
+    """Put parts of src/style.py on the page, as one block."""
+    st.html(style.block(*parts))
+
+
+def choose(label: str, options: list, key: str, names: dict | None = None, start=None):
+    """Show a row of buttons where one is pressed, and return the pressed option.
+
+    `names` gives the text of each button. At the start the pressed option is `start`, or the first option.
+    """
+    kept = f"{key}_kept"  # Streamlit forgets a row of buttons that is not on the screen. This copy of the choice stays.
+    if st.session_state.get(key) not in options:
+        first = start if start in options else options[0]
+        st.session_state[key] = st.session_state[kept] if st.session_state.get(kept) in options else first
+    st.session_state[kept] = st.session_state[key]
+
+    def press_again() -> None:
+        """A click on the pressed button lifts it. Press it again, so that one button is always pressed."""
+        if st.session_state[key] is None:
+            st.session_state[key] = st.session_state[kept]
+
+    return st.segmented_control(label, options, key=key, format_func=names.get if names else str,
+                                on_change=press_again, label_visibility="collapsed")
+
+
+def bar():
+    """Start the bar of a screen: a row for its buttons. Use it as `with bar():`."""
+    return st.container(horizontal=True, vertical_alignment="center", key="bar")
+
+
+def readout(before: str, value: str, after: str = "") -> None:
+    """Put one number at the right of the bar."""
+    st.html(style.block(style.readout(before, value, after), wide=False), width="content")
+
+
+def against_baseline(saved_share: float) -> dict:
+    """Return the note and the tone of a tile for a share that is saved against the baseline."""
+    if saved_share >= 0:
+        return {"note": f"▼ {saved_share * 100:.1f} % less than the baseline", "tone": "good"}
+    return {"note": f"▲ {-saved_share * 100:.1f} % more than the baseline", "tone": "bad"}
+
+
+def value_and_unit(text: str) -> dict:
+    """Split a text like '12 g CO2e' into the value and the unit of a tile."""
+    value, _, unit = text.partition(" ")
+    return {"value": value, "unit": unit}
+
+
+def lowest(table: pd.DataFrame, column: str) -> str:
+    """Say which strategy has the lowest value in a column: 'lowest: Our router'."""
+    return "lowest: " + " and ".join(STRATEGY_LABELS.get(s, s) for s in views.best_strategy(table, column))
 
 
 def naive(times: pd.Series) -> pd.Series:
-    """Drop the time zone mark of UTC times, so that the chart shows UTC and not the time of the browser."""
+    """Drop the time zone mark of UTC times, so that a chart shows UTC and not the time of the browser."""
     return pd.to_datetime(times).dt.tz_localize(None)
 
 
-# --- Tab 1: savings ------------------------------------------------------------------------------
-def cost_split_figure(table: pd.DataFrame) -> go.Figure:
-    """Stacked bars: the total cost of each strategy, split into its four parts."""
-    long = views.cost_parts_long(table)
-    labels = [STRATEGY_LABELS.get(s, s) for s in table.index]
-    fig = go.Figure()
-    for part, colour in PART_COLOUR.items():
-        rows = long[long["part"] == part].set_index("strategy").loc[table.index]
-        fig.add_trace(go.Bar(
-            y=labels, x=rows["eur"], name=part, orientation="h", width=0.5,
-            marker={"color": colour, "line": {"color": SURFACE, "width": 2}},
-            hovertemplate="%{y}<br>" + part + ": %{x:,.0f} EUR<extra></extra>"))
-    for label, total in zip(labels, table["total_eur"], strict=True):
-        fig.add_annotation(y=label, x=total, text=f"<b>{total:,.0f} EUR</b>", showarrow=False, xanchor="left", xshift=6)
-    fig.update_layout(barmode="stack", barcornerradius=4)
-    fig.update_yaxes(autorange="reversed", showgrid=False)
-    fig.update_xaxes(title_text="EUR", range=[0, table["total_eur"].max() * 1.15], tickformat=",.0f")
-    return style(fig, 330)
+def chart(fig: go.Figure, height: int, key: str, right: int = 8) -> None:
+    """Give a time chart the look of the page and put it on the page: no background, thin lines, quiet small text.
+
+    `right` is the room at the right of the chart, for a name at the end of a line.
+    """
+    fig.update_layout(
+        template="none", height=height, paper_bgcolor=CLEAR, plot_bgcolor=CLEAR, showlegend=False,
+        font={"family": FONT, "size": 12, "color": INK_SOFT}, margin={"l": 8, "r": right, "t": 22, "b": 8},
+        hoverlabel={"bgcolor": SURFACE, "bordercolor": AXIS, "font": {"family": FONT, "size": 12, "color": INK}})
+    axis = {"gridcolor": GRID, "linecolor": AXIS, "zeroline": False, "automargin": True, "ticks": "",
+            "tickfont": {"color": INK_SOFT, "size": 11}, "title_font": {"color": INK_SOFT, "size": 12}, "title_standoff": 8}
+    fig.update_xaxes(**axis)
+    fig.update_yaxes(**axis)
+    # The titles of the small charts inside one figure: quiet text at the top left of each of them.
+    fig.update_annotations(selector={"xref": "paper", "yanchor": "bottom", "showarrow": False}, x=0, xanchor="left",
+                           font={"family": FONT, "size": 12, "color": INK_SOFT})
+    st.plotly_chart(fig, theme=None, key=key, config={"displayModeBar": False})
 
 
-def measures_figure(table: pd.DataFrame) -> go.Figure:
-    """Three small bar charts next to each other: CO2, energy and the jobs that missed the deadline rule."""
-    measures = [("co2_kg", "CO2 from electricity (kg CO2e)"), ("energy_kwh", "Energy (kWh)"),
-                ("fallbacks", "Missed deadline rule (jobs)")]
-    labels = [STRATEGY_LABELS.get(s, s) for s in table.index]
-    colours = [BLUE if s == "ours" else NEUTRAL for s in table.index]
-    fig = make_subplots(rows=1, cols=3, shared_yaxes=True, subplot_titles=[title for _, title in measures],
-                        horizontal_spacing=0.05)
-    for col, (column, title) in enumerate(measures, start=1):
-        fig.add_trace(go.Bar(
-            y=labels, x=table[column], orientation="h", width=0.5, marker_color=colours, showlegend=False,
-            text=[f"{value:,.0f}" for value in table[column]], textposition="outside", cliponaxis=False,
-            textfont={"color": INK}, hovertemplate="%{y}: %{x:,.0f}<extra>" + title + "</extra>"), row=1, col=col)
-        fig.update_xaxes(range=[0, table[column].max() * 1.3], tickformat=",.0f", nticks=4, tickangle=0, row=1, col=col)
-    fig.update_layout(barcornerradius=4)
-    fig.update_yaxes(autorange="reversed", showgrid=False)
-    return style(fig, 300)
-
-
-def work_share_figure(share: pd.DataFrame) -> go.Figure:
-    """Stacked bars to 100 %: the share of the work that each card type did, for each strategy."""
-    strategies = [s for s in STRATEGIES if s in share.columns]
-    labels = [STRATEGY_LABELS.get(s, s) for s in strategies]
-    order = [c for c in CARD_TYPE_COLOUR if c in share.index] + [c for c in share.index if c not in CARD_TYPE_COLOUR]
-    fig = go.Figure()
-    for card_type in order:
-        values = share.loc[card_type, strategies] * 100
-        fig.add_trace(go.Bar(
-            y=labels, x=values, name=card_type, orientation="h", width=0.5,
-            marker={"color": CARD_TYPE_COLOUR.get(card_type, NEUTRAL), "line": {"color": SURFACE, "width": 2}},
-            text=[f"{v:.0f} %" if v >= 6 else "" for v in values], textposition="inside", insidetextanchor="middle",
-            textfont={"color": ON_PALE if card_type in ("RTX4090", "RTX3090") else ON_STRONG},
-            hovertemplate="%{y}<br>" + card_type + ": %{x:.1f} % of the work<extra></extra>"))
-    fig.update_layout(barmode="stack", barcornerradius=4, uniformtext={"minsize": 11, "mode": "hide"})
-    fig.update_yaxes(autorange="reversed", showgrid=False)
-    fig.update_xaxes(title_text="Share of the work (H100-equivalent GPU-hours), %", range=[0, 100], ticksuffix=" %")
-    return style(fig, 330)
-
-
-def capacity_figure(by_site: pd.DataFrame) -> go.Figure:
-    """Bars: the new GPUs that each owner must buy alone. One bar group for each site. This replaces the map."""
-    fig = go.Figure()
-    for (name, values), colour in zip(by_site.items(), [BLUE, ORANGE], strict=False):
-        fig.add_trace(go.Bar(
-            x=by_site.index, y=values, name=name, marker={"color": colour, "line": {"color": SURFACE, "width": 2}},
-            text=[f"{value:,.0f}" for value in values], textposition="outside", cliponaxis=False,
-            textfont={"color": INK, "size": 11}, hovertemplate="%{x}: %{y:,.0f} new GPUs<extra>" + name + "</extra>"))
-    fig.update_layout(barmode="group", bargap=0.35, barcornerradius=4, showlegend=len(by_site.columns) > 1)
-    fig.update_yaxes(title_text="New GPUs", range=[0, by_site.to_numpy().max() * 1.15])
-    fig.update_xaxes(showgrid=False)
-    return style(fig, 380)
-
-
-def strategy_table(table: pd.DataFrame):
-    """The summary table as shown on screen: clear column names with units, rounded numbers."""
-    columns = {
-        "total_eur": "Total (EUR)", "elec_eur": "Electricity (EUR)", "carbon_eur": "Carbon price (EUR)",
-        "wear_eur": "Wear (EUR)", "move_eur": "Moving data (EUR)", "co2_kg": "CO2 (kg CO2e)",
-        "energy_kwh": "Energy (kWh)", "fallbacks": "Missed deadline rule (jobs)", "moved": "Moved (jobs)",
-        "not_placed": "Not placed (jobs)",
-    }
-    shown = table[[c for c in columns if c in table.columns]].rename(columns=columns)
-    shown.index = [STRATEGY_LABELS.get(s, s) for s in shown.index]
-    return shown.rename_axis("Strategy").style.format("{:,.0f}")
-
-
-def scaled_block(saved: dict, scale: dict | None) -> None:
-    """Show the saving of the week multiplied up to the size of the real cluster. It is an estimate."""
-    scaled = views.scaled_savings(saved, scale)
-    if scaled is None:  # results.json of an older run does not have the key "scale"
-        return
-    with st.container(border=True):
-        st.markdown("**Scaled to a real cluster**")
-        left, right, words = st.columns([1, 1, 2])
-        left.metric("Cost saved in the week, scaled", fmt_eur(scaled["eur_saved"]))
-        left.caption(f"{fmt_eur(saved['eur_saved'])} x {scale['factor']:.1f}. Estimate, not simulated.")
-        right.metric("CO2 avoided in the week, scaled", views.fmt_co2_large(scaled["co2_kg_avoided"]))
-        right.caption(f"{fmt_number(saved['co2_kg_avoided'], 'kg CO2e')} x {scale['factor']:.1f}. Estimate, not simulated.")
-        with words:
-            st.markdown(views.scale_sentence(scale) + " The two GPU numbers above are not scaled.")
-            st.info("This is an estimate. We did not simulate a fleet of this size. "
-                    "It assumes the same mix of cards and the same jobs for each card.")
-
-
-def large_owners_block(results: dict, city: dict) -> None:
-    """Show how the saving moves with the place of the two large owners: one sentence and a small table."""
-    homes = views.home_table(results.get("home_steps"), results.get("home_shown"), city)
-    if homes is None:  # results.json of an older run does not have the key "home_steps"
-        return
-    st.markdown("**Where the large owners sit.** " + views.home_sentence(homes))
-    shown = homes.assign(shown=homes["shown"].map({True: "yes", False: ""})).rename(columns={
-        "choice": "Choice", "busiest_site": "Busiest owner site", "eur_change_pct": "Cost against the baseline (%)",
-        "co2_change_pct": "CO2 against the baseline (%)", "shown": "Shown on this page"})
-    bold = homes["shown"].map({True: "font-weight: 700", False: ""})
-    st.dataframe(shown.style.apply(lambda column: bold, axis=0).format(
-        {"Cost against the baseline (%)": "{:+.1f}", "CO2 against the baseline (%)": "{:+.1f}"}),
-        hide_index=True, width="content")
-    st.caption("Busiest owner site: the site whose own jobs need the largest share of what its cards can do. "
-               "Assumed: which owner sits at which site. The trace does not say it.")
-
-
-def savings_tab(data: dict) -> None:
-    """Tab 1: the headline numbers, the four strategies, the GPUs not bought, the work by card type."""
-    results = data["results"]
-    table = views.summary_table(results["summary"])
-    saved = views.savings(table)
-    capacity = results.get("capacity", {})
-    lam = results.get("params", {}).get("carbon_price_eur_t")
-    spec = data["specs"].set_index("card_type")
-
-    st.subheader("Our router against the operational baseline")
-    st.markdown(
-        "**Operational baseline:** every job runs as soon as possible at its owner's site, on the owner's cards. "
-        "**Our router:** each job goes to the site, card type and start time with the lowest total cost "
-        "(electricity + carbon price + wear + moving data). The deadline is a hard rule: "
-        "a job is late only if no free card can meet its deadline when the job is placed.")
-    col = [column.container(border=True, height="stretch") for column in st.columns(4)]
-    col[0].metric("Cost saved in the week", fmt_eur(saved["eur_saved"]))
-    col[0].caption(f"{saved['eur_saved_share']:.1%} less than the baseline ({fmt_eur(table.at['operational', 'total_eur'])}). "
-                   "Counted for the jobs that arrive in the week. Some of them run in the days after it.")
-    col[1].metric("CO2 avoided (electricity)", fmt_number(saved["co2_kg_avoided"], "kg CO2e"))
-    col[1].caption(f"{saved['co2_avoided_share']:.1%} less than the baseline "
-                   f"({fmt_number(table.at['operational', 'co2_kg'], 'kg CO2e')}). The cost includes the carbon price of "
-                   f"the CO2 that our schedule emits ({fmt_eur(table.at['ours', 'carbon_eur'])} of our cost).")
-    one_card = (f"{spec.at[REFERENCE_CARD, 'embodied_kg']:,.0f} kg CO2e to make one {REFERENCE_CARD}. "
-                "This is a one-time number, not a number for each week.")
-    if "gpus_not_bought_pooling_only" in capacity and "embodied_kg_avoided_pooling_only" in capacity:
-        # The careful number: the owners may also wait, so only the sharing of cards counts.
-        col[2].metric("New GPUs not bought (pooling)", f"{capacity['gpus_not_bought_pooling_only']:,}")
-        col[2].caption(f"Both sides may wait. Against owners that run every job at once the number is "
-                       f"{capacity['gpus_not_bought']:,} ({fmt_number(capacity['embodied_kg_avoided'], 'kg CO2e')}).")
-        col[3].metric("Manufacturing CO2 of those GPUs", fmt_number(capacity["embodied_kg_avoided_pooling_only"], "kg CO2e"))
-        col[3].caption(one_card)
-    elif "gpus_not_bought" in capacity:
-        col[2].metric("New GPUs not bought", f"{capacity['gpus_not_bought']:,}")
-        col[2].caption(f"Alone the owners must buy {capacity.get('gpus_alone', 0):,}. "
-                       f"The shared pool must buy {capacity.get('gpus_pooled', 0):,}.")
-        col[3].metric("Manufacturing CO2 of those GPUs", fmt_number(capacity["embodied_kg_avoided"], "kg CO2e"))
-        col[3].caption(one_card)
-    scaled_block(saved, results.get("scale"))
-    for sentence in (views.waiting_sentence(results.get("waiting")), views.seed_sentence(results.get("seed_steps"))):
-        if sentence:  # results.json of an older run does not have these keys
-            st.markdown(sentence)
-    large_owners_block(results, data["sites"].set_index("site")["city"].to_dict())
-    st.caption(
-        f"One week: {DEMO_START:%d %b} to {DEMO_END - SLOT:%d %b %Y}. {results.get('jobs', 0):,} jobs on {results.get('cards', 0):,} GPUs. "
-        f"Carbon price: {lam:,.2f} EUR for each tonne of CO2. The numbers are small because it is one week on a small fleet. "
-        "We do not scale them up to a year."
-        + (f" The jobs of the week need {results['work_share_of_fleet_capacity']:.0%} of the work that the fleet can do in a week."
-           if "work_share_of_fleet_capacity" in results else ""))
-    st.caption(
-        "Assumed: the fleet, the sites, the home site and the deadline of each job, the wear model and the cost of moving data. "
-        "Real: prices, carbon intensity, temperature, job sizes and arrival times. See the last tab.")
-
-    hindsight = results.get("ours_with_hindsight")
-    if hindsight:
-        st.markdown("**Perfect knowledge.** Our router plans with the prices that are published when a job arrives. "
-                    + views.hindsight_sentence(table.at["ours", "total_eur"], hindsight["total_eur"]))
-
-    # --- C. One lever at a time ---
-    levers = views.lever_table(results["summary"], results.get("levers"))
-    if levers is not None:
-        st.subheader("What each part of the router does")
-        shown = levers.rename(columns={
-            "total_eur": "Total (EUR)", "eur_change_pct": "Cost against the baseline (%)", "co2_kg": "CO2 (kg CO2e)",
-            "co2_change_pct": "CO2 against the baseline (%)", "fallbacks": "Missed deadline rule (jobs)"})
-        st.dataframe(shown.style.format({
-            "Total (EUR)": "{:,.0f}", "Cost against the baseline (%)": "{:+.1f}", "CO2 (kg CO2e)": "{:,.0f}",
-            "CO2 against the baseline (%)": "{:+.1f}", "Missed deadline rule (jobs)": "{:,.0f}"}), width="stretch")
-        st.markdown(views.lever_sentence(levers))
-        st.caption("Each middle row is our router with one lever turned off. Assumed: deadlines, home sites, wear and moving costs.")
-
-    # --- The four strategies, for one carbon price step ---
-    st.subheader("The four strategies")
-    steps = results.get("carbon_price_steps", [])
-    step_table, step_price = table, lam
-    if steps:
-        names = [f"{step['factor']} x ETS price = {step['carbon_price_eur_t']:,.2f} EUR/t" for step in steps]
-        choice = st.radio("Carbon price (the schedule is made again for each price)", names, horizontal=True, key="carbon_step")
-        step = steps[names.index(choice)]
-        step_table, step_price = views.summary_table(step["summary"]), step["carbon_price_eur_t"]
-    step_saved = views.savings(step_table)
-    st.markdown(
-        f"At {step_price:,.2f} EUR/t our router saves **{fmt_eur(step_saved['eur_saved'])}** and "
-        f"**{fmt_number(step_saved['co2_kg_avoided'], 'kg CO2e')}** against the operational baseline. "
-        f"In this run it misses the deadline rule for {step_table.at['ours', 'fallbacks']:,.0f} jobs. "
-        f"The baseline misses it for {step_table.at['operational', 'fallbacks']:,.0f} jobs.")
-    st.dataframe(strategy_table(step_table), width="stretch")
-    left, right = st.columns([5, 6])
-    with left:
-        st.markdown("**Cost of the week by strategy (EUR)**")
-        show(cost_split_figure(step_table), "cost_split")
-    with right:
-        st.markdown("**CO2, energy and missed deadlines by strategy.** Blue is our router.")
-        show(measures_figure(step_table), "measures")
-    st.markdown("**Our router is not the best at everything.** Who wins each measure:")
-    st.markdown("\n".join(f"- {note}" for note in views.honest_notes(step_table)))
-    late = views.late_jobs_sentence(results.get("seed_steps"))
-    st.caption(
-        "A job misses the deadline rule when no card can finish it in time. It then takes the placement that finishes first. "
-        "This can be hours later. The baseline does not share and does not choose its hours: each job queues for its owner's "
-        "cards at home, first come, first served. A real operator may run urgent jobs first, and then fewer baseline jobs "
-        "would be late. The number of late jobs is the number of this run. It changes between the random draws of the job classes."
-        + (f" {late}" if late else ""))
-    st.caption("Assumed: deadlines, home sites, wear and moving costs. The cost of each strategy is counted with the full model.")
-
-    # --- GPUs not bought ---
-    if "gpus_alone_by_site" in capacity:
-        st.subheader("GPUs not bought")
-        st.markdown(
-            f"They come from short bursts: many jobs that arrive in the same {contracts.SLOT_MINUTES} minutes. "
-            f"The number for 'alone' is the sum of {len(capacity['gpus_alone_by_site'])} peaks at different times. "
-            "The job class and the deadline are our assumption, so **read these numbers as an illustration, not as a forecast.**")
-        left, right = st.columns([6, 5])
-        by_site = pd.DataFrame({"Every job runs at once": capacity["gpus_alone_by_site"]})
-        if "gpus_alone_shifting_by_site" in capacity:
-            by_site["Jobs may wait inside their deadline"] = pd.Series(capacity["gpus_alone_shifting_by_site"])
-        by_site = by_site.fillna(0).sort_values(by_site.columns[0], ascending=False)
-        by_site.index = [data["sites"].set_index("site")["city"].get(site, site) for site in by_site.index]
-        with left:
-            st.markdown("**New GPUs that each owner must buy alone**")
-            show(capacity_figure(by_site), "capacity")
-        with right:
-            st.markdown(
-                f"**Alone:** each owner runs every job at once on its own cards. If no card is free, the owner buys a new "
-                f"{REFERENCE_CARD}. The {len(by_site)} owners buy **{capacity['gpus_alone']:,}** cards together.\n\n"
-                f"**Pooled:** our router may move a job in place and time. Only a job that still misses its deadline needs "
-                f"a new card. The pool buys **{capacity['gpus_pooled']:,}** cards.\n\n"
-                f"**Not bought:** {capacity['gpus_not_bought']:,} cards. Making them emits "
-                f"{fmt_number(capacity['embodied_kg_avoided'], 'kg CO2e')}.")
-            if "gpus_alone_shifting" in capacity:
-                st.markdown(f"**Alone, but with waiting:** if each owner may shift its jobs in time, the owners buy "
-                            f"**{capacity['gpus_alone_shifting']:,}** cards.")
-            if "gpus_not_bought_pooling_only" in capacity:
-                extra = capacity.get("embodied_kg_avoided_pooling_only")
-                made = f" Making them emits {fmt_number(extra, 'kg CO2e')}." if extra is not None else ""
-                st.markdown(f"**Pooling alone** (the owners already wait) avoids "
-                            f"**{capacity['gpus_not_bought_pooling_only']:,}** cards.{made} "
-                            "This is the careful number. It is the headline at the top.")
-        st.caption(
-            "Assumed: the fleet, and the home site, the class and the deadline of each job. These numbers depend strongly on them: "
-            "an owner whose jobs need more than its own cards can do must buy many. "
-            + ("Every site has the same cards, so the owners differ only in their jobs. " if views.cards_at_each_site(data["fleet"]) else "")
-            + "The scheduler does not optimise this number. It is a report.")
-
-    # --- Work by card type ---
-    work = results.get("work_h100_gpu_hours_by_card_type")
-    if work:
-        st.subheader("Which cards do the work?")
-        left, right = st.columns([6, 5])
-        with left:
-            st.markdown("**Share of the work by card type (%)**")
-            show(work_share_figure(views.work_share(work)), "work_share")
-        with right:
-            hours = pd.DataFrame.from_dict(work, orient="index").fillna(0.0)
-            order = [c for c in CARD_TYPE_COLOUR if c in hours.index] + [c for c in hours.index if c not in CARD_TYPE_COLOUR]
-            hours = hours.loc[order, [s for s in STRATEGIES if s in hours.columns]].rename(columns=STRATEGY_LABELS)
-            st.markdown("Work in H100-equivalent GPU-hours:")
-            st.dataframe(hours.rename_axis("Card type").style.format("{:,.0f}"), width="stretch")
-            busy = results.get("busy_share", {})
-            if busy:
-                text = ", ".join(f"{STRATEGY_LABELS.get(s, s)} {share:.0%}" for s, share in busy.items())
-                st.caption(f"Share of all card-hours of the week in which a card runs a job: {text}. "
-                           "Old cards are slower, so the same work keeps them busy for longer.")
-        same = " Every site has the same cards, so no card type belongs to one place." if views.cards_at_each_site(data["fleet"]) else ""
-        st.caption(f"Assumed: the fleet (which cards exist).{same} Real: the speed of each card type (Epoch AI).")
-
-    # --- Wear check ---
-    wear_steps = [step for step in results.get("wear_steps", []) if {"ours", "operational"} <= set(step.get("summary", {}))]
-    if wear_steps:
-        st.subheader("What if wear is larger?")
-        rows = []
-        for step in wear_steps:
-            wear_table = views.summary_table(step["summary"])
-            wear_saved = views.savings(wear_table)
-            rows.append({
-                "Wear model": step.get("name", ""),
-                "Our router (EUR)": wear_table.at["ours", "total_eur"],
-                "Baseline (EUR)": wear_table.at["operational", "total_eur"],
-                "Wear in our cost (EUR)": wear_table.at["ours", "wear_eur"],
-                "Saved (EUR)": wear_saved["eur_saved"],
-                "CO2 avoided (kg CO2e)": wear_saved["co2_kg_avoided"],
-                "Cheapest strategy": " and ".join(STRATEGY_LABELS.get(s, s) for s in views.best_strategy(wear_table, "total_eur")),
-            })
-        st.dataframe(pd.DataFrame(rows).set_index("Wear model").style.format("{:,.0f}", subset=[
-            "Our router (EUR)", "Baseline (EUR)", "Wear in our cost (EUR)", "Saved (EUR)", "CO2 avoided (kg CO2e)"]), width="stretch")
-        st.caption("Assumed: the wear model. The schedule is made again for each row. Only the scale of the failure curve changes.")
-
-    # --- Move cost check ---
-    moves = views.move_cost_table(results.get("move_cost_steps"))
-    if moves is not None:
-        st.subheader("What if moving a job costs more?")
-        shown = moves.rename(columns={
-            "move_eur": "Move cost (EUR for each job)", "ours_eur": "Our router (EUR)", "base_eur": "Baseline (EUR)",
-            "eur_change_pct": "Cost against the baseline (%)", "co2_change_pct": "CO2 against the baseline (%)",
-            "moved": "Jobs moved"}).set_index("Move cost (EUR for each job)")
-        shown.index = [f"{value:.2f}" for value in shown.index]
-        st.dataframe(shown.rename_axis("Move cost (EUR for each job)").style.format({
-            "Our router (EUR)": "{:,.0f}", "Baseline (EUR)": "{:,.0f}", "Cost against the baseline (%)": "{:+.1f}",
-            "CO2 against the baseline (%)": "{:+.1f}", "Jobs moved": "{:,.0f}"}), width="stretch")
-        st.caption("Assumed: " + views.move_cost_sentence(moves, results.get("params", {}).get("move_eur", float("nan")))
-                   + " The schedule is made again for each row. The baseline never moves a job.")
-
-
-# --- Tab 2: live job queue -----------------------------------------------------------------------
+# --- Screen: Live -------------------------------------------------------------------------------------
 job_queue_view = st.components.v2.component("job_queue", **job_queue.page_parts())
 
 
 @st.cache_data(show_spinner=False)
 def queue_film(changed: tuple, mode: str, _data: dict) -> dict | None:
     """Return the data of the live job queue. It is made one time for each set of files and each look of the page."""
-    colours = {"home": COLOURS[mode]["blue"], "moved": COLOURS[mode]["orange"]}  # the colours of the tab 'Timeline'
+    colours = {"home": style.COLOURS[mode]["blue"], "moved": style.COLOURS[mode]["orange"]}
     return job_queue.queue_data(_data["jobs"], _data["placements"], _data["fleet"], _data["sites"], _data["slots"],
                                 _data["results"], colours)
 
 
-def queue_tab(data: dict) -> None:
-    """Tab 2: the week as a film. The jobs arrive, the router plans them, and the cards of each site run them."""
-    st.subheader("The week as a film")
-    st.markdown(
-        "Every job of the week arrives at its real time. The router plans it when it arrives: a site, cards and a start time. "
-        "Each site is a panel with one row for each of its GPUs. Pick a strategy to see where it puts the same jobs.")
+def live_screen(data: dict) -> None:
+    """The week as a film: the jobs arrive, the router plans them, and the cards of each site run them."""
     film = queue_film(data["changed"], MODE, data)
     if film is None:
         st.info(f"The job table, the placement table and the fleet do not fit together, so there is no film. {BUILD_HINT}")
         return
     job_queue_view(data=film, key="job_queue")
-    scale = data["results"].get("scale")
-    st.caption(
-        "The film plays the result files again. It does not run the scheduler and it invents nothing. "
-        "The numbers count each job when it arrives. At the end of the film they are the totals of the tab 'Savings'. Times are UTC."
-        + (f" The saving times {scale['factor']:.1f} is an estimate for a cluster of {scale['real_cluster_gpus']:,} GPUs. "
-           "We did not simulate a fleet of that size." if views.scale_sentence(scale) else ""))
-    cards = views.cards_at_each_site(data["fleet"])
-    st.caption(
-        "Assumed: the fleet" + (f" (every site has the same cards: {cards})" if cards else "")
-        + ", and the home site, the class and the deadline of each job. "
-        "Real: the arrival time and the number of GPUs of each job, its length in the trace, "
-        "and the day-ahead price and the carbon intensity next to each site.")
 
 
-# --- Tab 3: timeline -----------------------------------------------------------------------------
+# --- Screen: Savings ----------------------------------------------------------------------------------
+def strategy_bars(table: pd.DataFrame, column: str) -> str:
+    """One bar for each strategy. Our router is blue."""
+    return style.bars([{"label": STRATEGY_LABELS.get(s, s), "strong": s == "ours", "text": f"{table.at[s, column]:,.0f}",
+                        "parts": [(table.at[s, column], BLUE if s == "ours" else NEUTRAL, "")]} for s in table.index])
+
+
+def cost_bars(table: pd.DataFrame) -> str:
+    """One stacked bar for each strategy: its cost, split into the four parts."""
+    return style.bars([{"label": STRATEGY_LABELS.get(s, s), "strong": s == "ours", "text": f"{table.at[s, 'total_eur']:,.0f}",
+                        "parts": [(table.at[s, column], PART_COLOUR[part], f"{part}: {table.at[s, column]:,.0f} EUR")
+                                  for column, part in COST_PARTS.items()]} for s in table.index])
+
+
+def savings_screen(data: dict) -> None:
+    """The headline numbers, and the four strategies side by side."""
+    results = data["results"]
+    steps = results.get("carbon_price_steps") or [
+        {"carbon_price_eur_t": results.get("params", {}).get("carbon_price_eur_t", float("nan")), "summary": results["summary"]}]
+    with bar():
+        names = {number: f"{step['carbon_price_eur_t']:,.0f} EUR/t" for number, step in enumerate(steps)}
+        step = steps[choose("Carbon price", list(names), "carbon_step", names)]
+        readout("Carbon price", f"{step['carbon_price_eur_t']:,.2f}", "EUR/t")
+    table = views.summary_table(step["summary"])
+    ours, base = table.loc["ours"], table.loc["operational"]
+    saved = views.savings(table)
+    scale = results.get("scale")
+    scaled = views.scaled_savings(saved, scale)
+
+    put(style.quiet("Our router against the operational baseline: every job runs at once, at its own site. "
+                    "Real jobs, prices and grid carbon. Assumed: the fleet, the home sites, the deadlines, the wear and the cost of a move."))
+    items = [
+        {"label": "Cost saved in the week", "value": f"{saved['eur_saved']:,.0f}", "unit": "EUR",
+         **against_baseline(saved["eur_saved_share"])},
+        {"label": "CO2 avoided (electricity)", "value": f"{saved['co2_kg_avoided']:,.0f}", "unit": "kg CO2e",
+         **against_baseline(saved["co2_avoided_share"])},
+    ]
+    if scaled:  # results.json of an older run does not have the key "scale"
+        items.append({"label": "Saved at the size of the real cluster", "value": f"{scaled['eur_saved']:,.0f}", "unit": "EUR",
+                      "note": f"x {scale['factor']:.1f} = {scale['real_cluster_gpus']:,} GPUs · "
+                              f"{views.fmt_co2_large(scaled['co2_kg_avoided'])} · estimate"})
+    items.append({"label": "Missed the deadline rule", "value": f"{ours['fallbacks']:,.0f}", "unit": "jobs",
+                  "note": f"baseline: {base['fallbacks']:,.0f} jobs"})
+    put(style.tiles(items))
+
+    rail = style.rail(
+        style.heading("Our router"),
+        style.big(f"{ours.get('moved', 0):,.0f}", "jobs moved to another site"),
+        style.states([("Jobs", f"{ours.get('jobs', results.get('jobs', 0)):,.0f}"), ("Not placed", f"{ours.get('not_placed', 0):,.0f}"),
+                      ("Energy", f"{ours['energy_kwh']:,.0f} kWh"), ("CO2", f"{ours['co2_kg']:,.0f} kg")]),
+        style.heading("Its cost", "EUR"),
+        style.cards([(part, f"{ours[column]:,.0f}", PART_COLOUR[part]) for column, part in COST_PARTS.items()]),
+        style.quiet(f"Total {ours['total_eur']:,.0f} EUR"))
+    board = style.board([
+        style.panel(style.head("Cost of the week", "EUR", lowest(table, "total_eur")), cost_bars(table)),
+        style.panel(style.head("CO2 from electricity", "kg CO2e", lowest(table, "co2_kg")), strategy_bars(table, "co2_kg")),
+        style.panel(style.head("Energy", "kWh", lowest(table, "energy_kwh")), strategy_bars(table, "energy_kwh")),
+        style.panel(style.head("Missed the deadline rule", "jobs", lowest(table, "fallbacks")), strategy_bars(table, "fallbacks")),
+    ])
+    put(style.main(rail, board))
+    put(style.legend(PART_COLOUR))
+    put(style.quiet("A job misses the deadline rule when no free card can finish it in time. "
+                    "The baseline queues each job at home, first come, first served. The schedule is made again for each carbon price."))
+
+
+# --- Screen: Checks -----------------------------------------------------------------------------------
+MEASURES = {"Cost": ("total_eur", "EUR"), "CO2": ("co2_kg", "kg CO2e")}
+
+
+def change_row(label: str, ours: dict, base: dict, column: str, more: str = "", strong: bool = False) -> dict:
+    """Return one bar row: the change of our router against the baseline in percent. Less is blue, more is red."""
+    change = views.pct_change(ours[column], base[column])
+    return {"label": label, "strong": strong, "text": f"{change:+.1f} %", "more": more,
+            "parts": [(abs(change), BLUE if change <= 0 else BAD, "")]}
+
+
+def range_text(changes: list) -> str:
+    """Write the lowest and the highest change in percent: '-27.0 to -24.3'."""
+    return f"{min(changes):+.1f} to {max(changes):+.1f}"
+
+
+def changes_of(steps: list, column: str) -> list:
+    """Return the change of our router against the baseline in percent, for each step that has both."""
+    return [views.pct_change(step["summary"]["ours"][column], step["summary"]["operational"][column])
+            for step in steps or [] if {"ours", "operational"} <= set(step.get("summary", {}))]
+
+
+def checks_screen(data: dict) -> None:
+    """How the saving moves when one assumption changes."""
+    results = data["results"]
+    summary = results["summary"]
+    city = data["sites"].set_index("site")["city"].to_dict()
+    with bar():
+        measure = choose("Measure", list(MEASURES), "check_measure")
+        change = views.pct_change(summary["ours"][MEASURES[measure][0]], summary["operational"][MEASURES[measure][0]])
+        readout(f"{measure} of our router", f"{change:+.1f} %", "against the baseline")
+    column, unit = MEASURES[measure]
+    other = "CO2" if measure == "Cost" else "Cost"
+    other_column = MEASURES[other][0]
+
+    def step_rows(steps: list, label, more) -> list:
+        """One bar row for each step that has our router and the baseline."""
+        return [change_row(label(step), step["summary"]["ours"], step["summary"]["operational"], column, more(step))
+                for step in steps or [] if {"ours", "operational"} <= set(step.get("summary", {}))]
+
+    put(style.quiet("Each row is a new schedule with one thing changed. The bar is the change of our router against the baseline. "
+                    "Assumed: the deadlines, the home sites, the wear model and the cost of a move."))
+
+    items = []
+    waiting = results.get("waiting") or {}
+    if {"ours", "operational"} <= set(waiting):
+        items.append({"label": "Median wait of a job that can wait", "value": f"{waiting['ours']['median_flexible_h']:.1f}", "unit": "h",
+                      "note": f"baseline {waiting['operational']['median_flexible_h']:.1f} h · "
+                              f"{waiting['ours']['share_over_12h'] * 100:.0f} % of all jobs wait over 12 h"})
+    draws = changes_of(results.get("seed_steps"), column)
+    if draws:
+        items.append({"label": f"{measure} over {len(draws)} draws of the job classes", "value": range_text(draws), "unit": "%",
+                      "note": f"{other} {range_text(changes_of(results['seed_steps'], other_column))} %"})
+    homes = changes_of(results.get("home_steps"), column)
+    if homes:
+        items.append({"label": f"{measure} over {len(homes)} places of the large owners", "value": range_text(homes), "unit": "%",
+                      "note": f"{other} {range_text(changes_of(results['home_steps'], other_column))} %"})
+    hindsight = results.get("ours_with_hindsight")
+    if hindsight:
+        less = -views.pct_change(hindsight[column], summary["ours"][column])
+        items.append({"label": "With perfect knowledge of the prices", "value": f"{hindsight[column]:,.0f}", "unit": unit,
+                      "note": f"{abs(less):.1f} % {'less' if less >= 0 else 'more'} than our router"})
+    if items:
+        put(style.tiles(items))
+
+    panels = []
+    levers = results.get("levers")
+    if levers:
+        rows = [("Baseline", summary["operational"]), *[(lever.get("name", "One lever"), lever["summary"]) for lever in levers],
+                (views.OURS_ROW, summary["ours"])]
+        panels.append(style.panel(
+            style.head("What each part of the router does", "", "our router with one part turned off in each middle row"),
+            style.bars([change_row(name, row, summary["operational"], column,
+                                   f"{row[column]:,.0f} {unit} · {row['fallbacks']:,.0f} late", name == views.OURS_ROW)
+                        for name, row in rows]), wide=True))
+    rows = step_rows(results.get("carbon_price_steps"), lambda step: f"{step['carbon_price_eur_t']:,.0f} EUR/t",
+                     lambda step: f"{step['summary']['ours'][column]:,.0f} {unit}")
+    if rows:
+        panels.append(style.panel(style.head("If the carbon price is higher", "", "EU ETS price x 1, 2, 4"), style.bars(rows)))
+    rows = step_rows(results.get("wear_steps"), lambda step: step.get("name", ""),
+                     lambda step: f"wear {step['summary']['ours']['wear_eur']:,.0f} EUR")
+    if rows:
+        panels.append(style.panel(style.head("If wear is larger", "", "only the scale of the failure curve changes"), style.bars(rows)))
+    rows = step_rows(results.get("move_cost_steps"), lambda step: f"{step['move_eur']:.2f} EUR for each move",
+                     lambda step: f"{step['summary']['ours'].get('moved', 0):,.0f} moved")
+    if rows:
+        placeholder = results.get("params", {}).get("move_eur", float("nan"))
+        panels.append(style.panel(style.head("If a move costs more", "", f"{placeholder:g} EUR is a placeholder, no source"),
+                                  style.bars(rows)))
+    rows = step_rows(results.get("seed_steps"), lambda step: f"Draw {step.get('seed', 0)}",
+                     lambda step: (f"{step['summary']['ours']['fallbacks']:,.0f} late · "
+                                   f"baseline {step['summary']['operational']['fallbacks']:,.0f}"))
+    if rows:
+        panels.append(style.panel(style.head("Random draw of the job classes", "", "the trace has no job class"), style.bars(rows)))
+    shown = results.get("home_shown")
+    rows = [change_row(f"{step.get('first_site', number) + 1} · {city.get(step.get('busiest_home_site'), step.get('busiest_home_site', ''))}",
+                       step["summary"]["ours"], step["summary"]["operational"], column,
+                       "on this page" if number == shown else "", number == shown)
+            for number, step in enumerate(results.get("home_steps") or []) if {"ours", "operational"} <= set(step.get("summary", {}))]
+    if rows:
+        panels.append(style.panel(style.head("Where the two large owners sit", "", "each row names the busiest owner site"),
+                                  style.bars(rows)))
+    if waiting:
+        rows = [{"label": STRATEGY_LABELS.get(s, s), "strong": s == "ours", "text": f"{waiting[s]['median_flexible_h']:.1f} h",
+                 "more": f"{waiting[s]['share_over_12h'] * 100:.0f} % wait over 12 h",
+                 "parts": [(waiting[s]["median_flexible_h"], BLUE if s == "ours" else NEUTRAL, "")]}
+                for s in STRATEGIES if s in waiting]
+        panels.append(style.panel(style.head("Median wait of a job that can wait", "hours", "the price of the saving is waiting"),
+                                  style.bars(rows)))
+    if panels:
+        put(style.board(panels))
+    else:
+        put(style.quiet("This result file has no checks. " + BUILD_HINT))
+    put(style.legend({"Less than the baseline": BLUE, "More than the baseline": BAD}))
+    put(style.quiet("Late = jobs that missed the deadline rule. A job that waits inside its deadline pays nothing for the wait."))
+
+
+# --- Screen: Fleet ------------------------------------------------------------------------------------
+def fleet_screen(data: dict) -> None:
+    """The cards of each site, how a strategy uses them, and the new GPUs that are not bought."""
+    results, fleet, sites = data["results"], data["fleet"], data["sites"]
+    capacity, scale = results.get("capacity", {}), results.get("scale") or {}
+    spec = data["specs"].set_index("card_type")
+    with bar():
+        strategy = choose("Strategy", [s for s in STRATEGIES if s in results["summary"]], "fleet_strategy", STRATEGY_LABELS)
+        if strategy in results.get("busy_share", {}):
+            readout("Cards are busy", f"{results['busy_share'][strategy] * 100:.0f} %", "of the week")
+    use = site_use(strategy, data["changed"], data)
+    same_cards = views.cards_at_each_site(fleet)
+    n_sites = fleet["site"].nunique()
+
+    put(style.quiet(("Every site has the same cards. " if same_cards else "")
+                    + "The share of each group of cards follows the real cluster of the job trace. "
+                    "Assumed: the fleet, the sites, and the home site, the class and the deadline of each job."))
+    items = [{"label": "GPUs in our fleet (assumed)", "value": f"{len(fleet):,}",
+              "note": f"{n_sites} sites x {len(fleet) // n_sites} cards" if same_cards else f"{n_sites} sites"}]
+    if "real_cluster_gpus" in scale:
+        items.append({"label": "GPUs in the real cluster of the jobs", "value": f"{scale['real_cluster_gpus']:,}",
+                      "note": f"x {scale['factor']:.1f} our fleet · the scale of the estimate" if "factor" in scale else ""})
+    if "gpus_not_bought_pooling_only" in capacity:  # the careful number: the owners may also wait
+        items.append({"label": "New GPUs not bought (pooling)", "value": f"{capacity['gpus_not_bought_pooling_only']:,}",
+                      "note": f"{capacity['gpus_not_bought']:,} if the owners run every job at once"})
+        made = capacity.get("embodied_kg_avoided_pooling_only")
+    elif "gpus_not_bought" in capacity:
+        items.append({"label": "New GPUs not bought", "value": f"{capacity['gpus_not_bought']:,}",
+                      "note": f"alone {capacity.get('gpus_alone', 0):,} · pooled {capacity.get('gpus_pooled', 0):,}"})
+        made = capacity.get("embodied_kg_avoided")
+    else:
+        made = None
+    if made is not None:
+        items.append({"label": "Manufacturing CO2 of those GPUs", **value_and_unit(views.fmt_co2_large(made)),
+                      "note": f"one time · {spec.at[REFERENCE_CARD, 'embodied_kg']:,.0f} kg CO2e for one {REFERENCE_CARD}"})
+    put(style.tiles(items))
+
+    # The rail: the cards of one site. It is also the legend of the squares.
+    counts = fleet.groupby("card_type", sort=False).size()
+    shared = n_sites if same_cards else 1  # with the same cards at every site the rail shows the cards of one site
+    rail_states = [("Sites", f"{n_sites:,}"), ("GPUs", f"{len(fleet):,}")]
+    if "work_share_of_fleet_capacity" in results:
+        rail_states.append(("Work / capacity", f"{results['work_share_of_fleet_capacity'] * 100:.0f} %"))
+    rail = style.rail(
+        style.heading("Each site" if same_cards else "All sites"),
+        style.big(f"{len(fleet) // shared:,}", "cards, the same at every site" if same_cards else "cards"),
+        style.states(rail_states),
+        style.heading("Card types", "cards"),
+        style.cards([(card_type, f"{count // shared:,}", CARD_TYPE_COLOUR.get(card_type, NEUTRAL)) for card_type, count in counts.items()]))
+
+    # The board: one panel for each site, then three panels for the whole fleet.
+    home_need = results.get("work_share_of_site_capacity", {})
+    alone, alone_wait = capacity.get("gpus_alone_by_site", {}), capacity.get("gpus_alone_shifting_by_site", {})
+    card_types = {site: cards.tolist() for site, cards in fleet.groupby("site", sort=False)["card_type"]}
+    panels = []
+    for site in sites.itertuples():
+        notes = []
+        if site.site in home_need:
+            notes.append(f"its own jobs need {home_need[site.site] * 100:.0f} % of its cards")
+        if site.site in alone:
+            notes.append(f"alone it buys {alone[site.site]:,} GPUs")
+        if site.site in alone_wait:
+            notes.append(f"{alone_wait[site.site]:,} if its jobs may wait")
+        row = use.loc[site.site] if site.site in use.index else None
+        panels.append(style.panel(
+            style.head(site.city, site.zone, f"{row['jobs']:,.0f} jobs · {row['moved_in']:,.0f} moved in" if row is not None else "",
+                       load=row["busy"] if row is not None else None),
+            style.squares(card_types.get(site.site, []), CARD_TYPE_COLOUR, NEUTRAL),
+            style.quiet(" · ".join(notes))))
+    if "gpus_alone" in capacity:
+        rows = [("Alone, every job runs at once", "gpus_alone", False), ("Alone, jobs may wait inside their deadline", "gpus_alone_shifting", False),
+                ("Pooled by our router", "gpus_pooled", True)]
+        panels.append(style.panel(
+            style.head("New GPUs to buy", REFERENCE_CARD, f"{len(alone) or n_sites} owners, each at its own peak"),
+            style.bars([{"label": label, "strong": strong, "text": f"{capacity[key]:,}",
+                         "parts": [(capacity[key], BLUE if strong else NEUTRAL, "")]} for label, key, strong in rows if key in capacity])))
+    work = results.get("work_h100_gpu_hours_by_card_type")
+    if work:
+        share = views.work_share(work)
+        order = [c for c in CARD_TYPE_COLOUR if c in share.index] + [c for c in share.index if c not in CARD_TYPE_COLOUR]
+        busy = results.get("busy_share", {})
+        panels.append(style.panel(
+            style.head("Work by card type", "% of the work", "work in H100-equivalent GPU-hours"),
+            style.bars([{"label": STRATEGY_LABELS.get(s, s), "strong": s == strategy,
+                         "text": f"busy {busy[s] * 100:.0f} %" if s in busy else "",
+                         "parts": [(share.at[c, s] * 100, CARD_TYPE_COLOUR.get(c, NEUTRAL), f"{c}: {share.at[c, s] * 100:.1f} % of the work")
+                                   for c in order]} for s in STRATEGIES if s in share.columns])))
+    mix = views.mix_table(mix_shares(), CARD_GROUP, TRACE_GROUP).set_index("group").rename_axis("Group of cards").rename(columns={
+        "cards_in_real_cluster": "Cards in the real cluster (2020)", "cards_of_today": "Cards of today in our fleet",
+        "real_cluster_pct": "Real cluster (%)", "our_site_pct": "Each of our sites (%)"})
+    panels.append(style.panel(
+        style.head("Our mix against the real cluster", "", "real: the shares of the cluster. Assumed: the groups and the cards of today"),
+        style.table(mix, {"Real cluster (%)": "{:.1f}", "Each of our sites (%)": "{:.1f}"}), wide=True))
+    put(style.main(rail, style.board(panels)))
+    put(style.legend({card_type: CARD_TYPE_COLOUR.get(card_type, NEUTRAL) for card_type in counts.index}
+                     | {f"meter: card-hours of the week that are busy ({STRATEGY_LABELS.get(strategy, strategy)})": INK}))
+    put(style.quiet("The GPUs to buy come from short bursts of jobs. They depend strongly on the assumed home sites and deadlines. "
+                    "Read them as an illustration, not as a forecast. The scheduler does not optimise them."))
+
+
+# --- Screen: Timeline ---------------------------------------------------------------------------------
 @st.cache_data(show_spinner=False)
 def timeline_bars(strategy: str, site: str, changed: tuple, _data: dict) -> pd.DataFrame:
     """Return the bars of one strategy and site (one row for each job and card)."""
     return views.card_bars(_data["placements"], _data["jobs"], strategy, site)
 
 
-def timeline_figure(bars: pd.DataFrame, cards: pd.DataFrame, zone_slots: pd.DataFrame, signal: str,
-                    colour_by: str, zone: str) -> go.Figure:
-    """One row for each card with its jobs as bars, and the price (or carbon) of the zone above it."""
-    signal_title = {"spot_eur_mwh": f"Day-ahead price in {zone} (EUR/MWh), real",
-                    "ci_g_kwh": f"Carbon intensity in {zone} (g CO2e/kWh), real"}[signal]
-    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.06,
-                        row_heights=[0.22, 0.78], subplot_titles=[signal_title, "Jobs on each card"])
+def timeline_figure(bars: pd.DataFrame, cards: pd.DataFrame, zone_slots: pd.DataFrame, signal_title: str, signal: str,
+                    colours: dict, group: pd.Series, last: pd.Timestamp) -> go.Figure:
+    """One row for each card with its jobs as bars, and the price (or the carbon intensity) of the zone above it."""
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.07, row_heights=[0.2, 0.8],
+                        subplot_titles=[signal_title, "Jobs on each card"])
     fig.add_trace(go.Scatter(
         x=naive(zone_slots["ts"]), y=zone_slots[signal], mode="lines", line={"color": INK_SOFT, "width": 1.5, "shape": "hv"},
-        showlegend=False, hovertemplate="%{x|%a %d %b %H:%M}: %{y:,.1f}<extra></extra>"), row=1, col=1)
-    label = dict(zip(cards["card"], cards["label"], strict=True))
-    colours = ORIGIN_COLOUR if colour_by == "origin" else {CLASS_LABELS[c]: colour for c, colour in CLASS_COLOUR.items()}
-    group = bars["origin"] if colour_by == "origin" else bars["job_class"].map(CLASS_LABELS).fillna("unknown")
-    for name, colour in {**colours, "unknown": NEUTRAL}.items():
+        hovertemplate="%{x|%a %d %b %H:%M}: %{y:,.1f}<extra></extra>"), row=1, col=1)
+    row_of_card = dict(zip(cards["card"], range(len(cards)), strict=True))
+    for name, colour in colours.items():
         part = bars[group == name]
         if part.empty:
             continue
         fig.add_trace(go.Bar(
             base=naive(part["start_ts"]), x=(part["end_ts"] - part["start_ts"]) / pd.Timedelta(milliseconds=1),
-            y=part["card"].map(label), orientation="h", name=name, marker={"color": colour, "line": {"width": 0}},
-            customdata=part[["job", "job_class", "home_site"]].fillna("unknown").assign(
+            y=part["card"].map(row_of_card), orientation="h", width=0.72, marker={"color": colour, "line": {"width": 0}},
+            customdata=part[["job", "job_class", "home_site", "card"]].fillna("unknown").assign(
                 start=naive(part["start_ts"]).dt.strftime("%a %d %b %H:%M"), end=naive(part["end_ts"]).dt.strftime("%a %d %b %H:%M")),
             hovertemplate=("Job %{customdata[0]}<br>%{customdata[1]}, home %{customdata[2]}<br>"
-                           "%{customdata[3]} to %{customdata[4]} UTC<extra>%{y}</extra>")), row=2, col=1)
-    first = DEMO_START.tz_localize(None)
-    last = max(DEMO_END.tz_localize(None), naive(bars["end_ts"]).max().ceil("D")) if len(bars) else DEMO_END.tz_localize(None)
-    fig.update_layout(barmode="overlay", bargap=0.3)
-    fig.update_xaxes(type="date", range=[first, last], tickformat="%a %d %b", dtick=24 * 3600 * 1000)
-    fig.update_xaxes(title_text="Time (UTC)", row=2, col=1)
-    fig.update_yaxes(categoryorder="array", categoryarray=cards["label"].tolist()[::-1], showgrid=False,
-                     tickfont={"size": 10, "color": INK_SOFT}, range=[-0.5, len(cards) - 0.5], row=2, col=1)
-    fig.update_yaxes(rangemode="tozero", row=1, col=1)
-    fig.update_annotations(selector={"xref": "paper", "yanchor": "bottom"}, x=0, xanchor="left")  # titles at the left
-    return style(fig, 320 + 15 * len(cards), legend_right=True)
+                           "%{customdata[4]} to %{customdata[5]} UTC<extra>%{customdata[3]}</extra>")), row=2, col=1)
+    # The names at the left: one for each group of cards of the same type, in the middle of the group.
+    first_row, middles, names = 0, [], []
+    for card_type, count in job_queue.card_groups(cards["card_type"]):
+        middles.append(first_row + (count - 1) / 2)
+        names.append(f"{count} {card_type}")
+        first_row += count
+        if first_row < len(cards):
+            fig.add_hline(y=first_row - 0.5, line={"color": GRID, "width": 1}, row=2, col=1)
+    fig.update_layout(barmode="overlay")
+    fig.update_xaxes(type="date", range=[DEMO_START.tz_localize(None), last.tz_localize(None)], tickformat="%a %d %b",
+                     dtick=24 * 3600 * 1000)
+    fig.update_yaxes(range=[len(cards) - 0.5, -0.5], tickvals=middles, ticktext=names, showgrid=False, row=2, col=1)
+    fig.update_yaxes(rangemode="tozero", nticks=4, row=1, col=1)
+    return fig
 
 
-def timeline_tab(data: dict) -> None:
-    """Tab 3: one row for each card of one site, jobs as bars, with the price of the zone on the same time axis."""
-    st.subheader("When and where the jobs run")
-    sites = data["sites"].set_index("site")
-    col = st.columns([2, 2, 3, 3])
-    strategy = col[0].selectbox("Strategy", STRATEGIES, format_func=lambda s: STRATEGY_LABELS.get(s, s), key="tl_strategy")
-    site = col[1].selectbox("Site", sites.index.tolist(), key="tl_site",
-                            format_func=lambda s: f"{sites.at[s, 'city']} ({s}, {sites.at[s, 'zone']})")
-    colour_by = col[2].radio("Colour of the bars", ["origin", "job_class"], horizontal=True, key="tl_colour",
-                             format_func={"origin": "Home job or moved job", "job_class": "Job class"}.get)
-    signal = col[3].radio("Line above the bars", ["spot_eur_mwh", "ci_g_kwh"], horizontal=True, key="tl_signal",
-                          format_func={"spot_eur_mwh": "Price", "ci_g_kwh": "Carbon intensity"}.get)
-
+def timeline_screen(data: dict) -> None:
+    """One row for each card of one site, jobs as bars, with the price of the zone on the same time axis."""
+    sites, slots = data["sites"].set_index("site"), data["slots"]
+    signals = {"spot_eur_mwh": ("Price", "Day-ahead price in {zone} (EUR/MWh), real"),
+               "ci_g_kwh": ("Carbon", "Carbon intensity in {zone} (g CO2e/kWh), real")}
+    with bar():
+        strategy = choose("Strategy", [s for s in STRATEGIES if s in data["results"]["summary"]], "tl_strategy", STRATEGY_LABELS)
+        site = choose("Site", sites.index.tolist(), "tl_site", sites["city"].to_dict())
+        colour_by = choose("Colour of the bars", ["origin", "job_class"], "tl_colour", {"origin": "Home or moved", "job_class": "Job class"})
+        signal = choose("Line above the bars", list(signals), "tl_signal", {key: name for key, (name, _) in signals.items()})
+        readout(sites.at[site, "city"], sites.at[site, "zone"])
     zone = sites.at[site, "zone"]
-    cards = data["fleet"][data["fleet"]["site"] == site].sort_values("card").copy()
-    cards["label"] = cards["card"].str.replace(f"{site}-", "", regex=False) + " " + cards["card_type"]
+    cards = data["fleet"][data["fleet"]["site"] == site]
     bars = timeline_bars(strategy, site, data["changed"], data)
-    slots = data["slots"]
     last = max(DEMO_END, bars["end_ts"].max().ceil("D")) if len(bars) else DEMO_END
     zone_slots = slots[(slots["zone"] == zone) & (slots["ts"] >= DEMO_START) & (slots["ts"] < last)].sort_values("ts")
+    week = zone_slots[zone_slots["ts"] < DEMO_END]
+    use = site_use(strategy, data["changed"], data)
 
-    moved_in = int(bars.loc[bars["origin"] != "Job of this site", "job"].nunique())
-    st.markdown(
-        f"**{sites.at[site, 'city']}** has {len(cards):,} cards. With the strategy *{STRATEGY_LABELS.get(strategy, strategy)}* "
-        f"they run {bars['job'].nunique():,} jobs. {moved_in:,} of these jobs come from another site.")
-    show(timeline_figure(bars, cards, zone_slots, signal, colour_by, zone), "timeline")
-    st.caption(
-        "Each bar is one job on one card. A job with more than one GPU has one bar on each of its cards. "
-        f"Times are UTC. Jobs arrive from {DEMO_START:%a %d %b} to {DEMO_END - SLOT:%a %d %b}. A job that waits can run after that week.")
-    st.caption(
-        f"Assumed: the cards of this site, the home site and the class of each job, and the fee of "
-        f"{sites.at[site, 'adder_eur_mwh']:.0f} EUR/MWh that the cost model adds to the price. "
-        "Real: the price, the carbon intensity, and the size, length and arrival time of each job.")
+    put(style.quiet("One row for each card. One bar for each job on a card. Times are UTC. A job that waits can run after the week. "
+                    f"Assumed: the cards of this site, the home site and the class of each job, and a fee of "
+                    f"{sites.at[site, 'adder_eur_mwh']:.0f} EUR/MWh on top of the price."))
+    items = [
+        {"label": "Jobs on these cards", "value": f"{bars['job'].nunique():,}", "note": f"{len(cards):,} cards"},
+        {"label": "Moved here from another site", "value": f"{bars.loc[bars['origin'] != 'Job of this site', 'job'].nunique():,}", "unit": "jobs"},
+        {"label": "Cards are busy", "value": f"{use.at[site, 'busy'] * 100:.0f}" if site in use.index else "-", "unit": "% of the week"},
+    ]
+    if len(week):
+        items.append({"label": f"Day-ahead price in {zone} (real)", "value": f"{week['spot_eur_mwh'].mean():,.1f}", "unit": "EUR/MWh",
+                      "note": f"mean of the week · carbon {week['ci_g_kwh'].mean():,.0f} g CO2e/kWh"})
+    put(style.tiles(items))
+
+    if colour_by == "origin":
+        colours, group = ORIGIN_COLOUR, bars["origin"]
+    else:
+        colours = {CLASS_LABELS[c]: colour for c, colour in CLASS_COLOUR.items()} | {"unknown": NEUTRAL}
+        group = bars["job_class"].map(CLASS_LABELS).fillna("unknown")
+    figure = timeline_figure(bars, cards, zone_slots, signals[signal][1].format(zone=zone), signal, colours, group, last)
+    chart(figure, 230 + 12 * len(cards), "timeline")
+    put(style.legend({name: colour for name, colour in colours.items() if (group == name).any()}))
 
 
-# --- Tab 4: cross-zone replay --------------------------------------------------------------------
+# --- Screen: Replay -----------------------------------------------------------------------------------
+WORK_STEPS = [0.5, 1.0, 2.0, 4.0, 8.0]  # the sizes of the job that the screen offers, in H100-hours
+
+
 def card_hours(specs: pd.DataFrame, card_type: str, work_h100_h: float, job_class: str) -> float:
     """Hours that a card type needs for the work."""
     return work_h100_h / float(specs.set_index("card_type").at[card_type, SPEED_COLUMN[job_class]])
@@ -587,82 +608,53 @@ def replay_day(old: tuple, new: tuple, day: str, work_h100_h: float, job_class: 
     return cross_zone_replay(old, new, first, last, _data["fleet"], sites, specs, needed, params, work_h100_h, job_class)
 
 
-def default_replay_day(old: tuple, new: tuple, work_h100_h: float, job_class: str, params: Params, data: dict):
-    """Return the first day of the demo week on which the cheaper card changes (None if there is no such day)."""
-    for day in pd.date_range(DEMO_START, DEMO_END - pd.Timedelta(days=1), freq="D"):
+def default_replay_day(days: list, old: tuple, new: tuple, work_h100_h: float, job_class: str, params: Params, data: dict):
+    """Return the first of the days on which the cheaper card changes. If there is no such day, return the first day."""
+    for day in days:
         replay = replay_day(old, new, f"{day:%Y-%m-%d}", work_h100_h, job_class, params, data["changed"], data)
         if views.winner_changes(replay, SLOT) >= 1:
-            return day.date()
-    return None
+            return day
+    return days[0]
 
 
 def replay_figure(replay: pd.DataFrame, zone_slots: pd.DataFrame, names: dict, zones: dict, chosen: pd.Timestamp) -> go.Figure:
     """Three rows on one time axis: the total cost on each card, the cheaper card, the prices of the two zones."""
-    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.09, row_heights=[0.5, 0.08, 0.42],
+    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.1, row_heights=[0.5, 0.08, 0.42],
                         subplot_titles=["Total cost of the job if it starts at this time (EUR)", "The cheaper card",
                                         "Day-ahead price of the two zones (EUR/MWh), real"])
     for option, colour in OPTION_COLOUR.items():
         rows = replay[replay["option"] == option]
         fig.add_trace(go.Scatter(
-            x=naive(rows["ts"]), y=rows["total_eur"], mode="lines", name=names[option], legendgroup=option,
-            line={"color": colour, "width": 2}, hovertemplate="%{y:.3f} EUR<extra>" + names[option] + "</extra>"), row=1, col=1)
+            x=naive(rows["ts"]), y=rows["total_eur"], mode="lines", line={"color": colour, "width": 2},
+            hovertemplate="%{y:.3f} EUR<extra>" + names[option] + "</extra>"), row=1, col=1)
         price = zone_slots[zone_slots["zone"] == zones[option]]
         fig.add_trace(go.Scatter(
-            x=naive(price["ts"]), y=price["spot_eur_mwh"], mode="lines", name=zones[option], legendgroup=option,
-            showlegend=False, line={"color": colour, "width": 2, "shape": "hv"},
+            x=naive(price["ts"]), y=price["spot_eur_mwh"], mode="lines", line={"color": colour, "width": 2, "shape": "hv"},
             hovertemplate="%{y:,.1f} EUR/MWh<extra>" + zones[option] + "</extra>"), row=3, col=1)
         other = zone_slots[zone_slots["zone"] != zones[option]]["spot_eur_mwh"]
         higher = other.empty or price["spot_eur_mwh"].iloc[-1] >= other.iloc[-1]
-        fig.add_annotation(x=naive(price["ts"]).iloc[-1], y=price["spot_eur_mwh"].iloc[-1], text=zones[option],
+        fig.add_annotation(x=naive(price["ts"]).iloc[-1], y=price["spot_eur_mwh"].iloc[-1], text=zones[option], font={"color": INK_SOFT},
                            showarrow=False, xanchor="left", xshift=6, yanchor="bottom" if higher else "top", row=3, col=1)
-    runs = views.winner_runs(replay, SLOT)
-    for run in runs.itertuples():
+    for run in views.winner_runs(replay, SLOT).itertuples():
         start, end = run.start.tz_localize(None), run.end.tz_localize(None)
         fig.add_trace(go.Bar(
-            base=[start], x=[(end - start) / pd.Timedelta(milliseconds=1)], y=["cheaper"], orientation="h", showlegend=False,
+            base=[start], x=[(end - start) / pd.Timedelta(milliseconds=1)], y=["cheaper"], orientation="h",
             marker={"color": OPTION_COLOUR[run.winner], "line": {"color": SURFACE, "width": 2}},
             text="old" if run.winner == "old card" else "new", textposition="inside", insidetextanchor="middle",
             textfont={"color": ON_PALE if run.winner == "old card" else ON_STRONG, "size": 11},
             hovertemplate=f"{names[run.winner]}<br>{start:%H:%M} to {end:%H:%M} UTC<extra></extra>"), row=2, col=1)
-    fig.add_vline(x=chosen.tz_localize(None), line={"color": INK_SOFT, "width": 1})
+    fig.add_vline(x=chosen.tz_localize(None), line={"color": INK, "width": 1})
     day = replay["ts"].min().tz_localize(None)
     fig.update_layout(barmode="overlay", hovermode="x unified", uniformtext={"minsize": 10, "mode": "hide"})
     fig.update_xaxes(type="date", range=[day, day + pd.Timedelta(days=1)], tickformat="%H:%M", dtick=3 * 3600 * 1000)
-    fig.update_xaxes(title_text="Start time of the job (UTC)", row=3, col=1)
-    fig.update_yaxes(title_text="EUR", rangemode="tozero", tickformat=".2f", row=1, col=1)
+    fig.update_yaxes(rangemode="tozero", tickformat=".2f", nticks=5, row=1, col=1)
     fig.update_yaxes(showticklabels=False, showgrid=False, row=2, col=1)
-    fig.update_yaxes(title_text="EUR/MWh", rangemode="tozero", row=3, col=1)
-    fig.update_annotations(selector={"xref": "paper", "yanchor": "bottom"}, x=0, xanchor="left")  # titles at the left
-    return style(fig, 660, legend_right=True, right=70)
+    fig.update_yaxes(rangemode="tozero", nticks=5, row=3, col=1)
+    return fig
 
 
-def replay_split_figure(at_slot: pd.DataFrame, names: dict) -> go.Figure:
-    """Stacked bars: the cost of the job on each card at one start slot, split into electricity, carbon and wear."""
-    part_names = {"elec_eur": "Electricity", "carbon_eur": "Carbon price", "wear_eur": "Wear"}
-    rows = at_slot.set_index("option").loc[list(OPTION_COLOUR)]
-    labels = [names[option] for option in rows.index]
-    fig = go.Figure()
-    for column in REPLAY_PARTS:
-        part = part_names[column]
-        fig.add_trace(go.Bar(
-            y=labels, x=rows[column], name=part, orientation="h", width=0.45,
-            marker={"color": PART_COLOUR[part], "line": {"color": SURFACE, "width": 2}},
-            hovertemplate="%{y}<br>" + part + ": %{x:.3f} EUR<extra></extra>"))
-    for label, total in zip(labels, rows["total_eur"], strict=True):
-        fig.add_annotation(y=label, x=total, text=f"<b>{total:.3f} EUR</b>", showarrow=False, xanchor="left", xshift=6)
-    fig.update_layout(barmode="stack", barcornerradius=4)
-    fig.update_yaxes(autorange="reversed", showgrid=False)
-    fig.update_xaxes(title_text="EUR for the job", range=[0, rows["total_eur"].max() * 1.25], tickformat=".2f")
-    return style(fig, 240)
-
-
-def replay_tab(data: dict) -> None:
-    """Tab 4: an old card in a cheap zone against a new card in a dear zone, over one real day."""
-    st.subheader("Old card in a cheap zone against new card in a dear zone")
-    st.markdown(
-        "Both cards get the same job. The old card needs more hours and more energy for it. "
-        "It wins only when the electricity in its zone is cheap enough. The chart replays one real day: "
-        "for each start time it shows what the job costs on each card.")
+def replay_screen(data: dict) -> None:
+    """An old card in a cheap zone against a new card in a dear zone, over one real day."""
     fleet, sites, specs, slots = data["fleet"], data["sites"].set_index("site"), data["specs"], data["slots"]
     params = model_params(data["results"])
     pairs = list(fleet.groupby(["site", "card_type"], sort=False).size().index)
@@ -673,137 +665,164 @@ def replay_tab(data: dict) -> None:
     def first_pair(wanted: list) -> int:
         return next((pairs.index(pair) for pair in wanted if pair in pairs), 0)
 
-    col = st.columns([3, 3, 2, 2, 2])
-    old = col[0].selectbox("Old card (cheap zone)", pairs, format_func=pair_name, key="cz_old",
-                           index=first_pair([("lulea-dc", "A100"), ("lulea-dc", "V100")]))
-    new = col[1].selectbox("New card (dear zone)", pairs, format_func=pair_name, key="cz_new",
-                           index=first_pair([("frankfurt-dc", "H100"), ("malmo-dc", "H100")]))
-    work = col[2].number_input("Work (H100-hours)", min_value=0.25, max_value=8.0, value=1.0, step=0.25, key="cz_work")
-    job_class = col[3].selectbox("Job class", list(SPEED_COLUMN), format_func=CLASS_LABELS.get, key="cz_class")
-
+    row = bar()
+    with row:
+        old = st.selectbox("Old card (cheap zone)", pairs, format_func=lambda pair: f"Old card: {pair_name(pair)}", key="cz_old",
+                           width=280, index=first_pair([("lulea-dc", "A100"), ("lulea-dc", "V100")]), label_visibility="collapsed")
+        new = st.selectbox("New card (dear zone)", pairs, format_func=lambda pair: f"New card: {pair_name(pair)}", key="cz_new",
+                           width=280, index=first_pair([("frankfurt-dc", "H100"), ("malmo-dc", "H100")]), label_visibility="collapsed")
+        job_class = choose("Job class", list(SPEED_COLUMN), "cz_class", CLASS_LABELS)
+        work = choose("Work", WORK_STEPS, "cz_work", {hours: f"{hours:g} H100-h" for hours in WORK_STEPS}, start=1.0)
     # The day must leave room for the slower card to finish inside the slot table.
     longest = max(card_hours(specs, card_type, work, job_class) for _, card_type in (old, new))
-    first_day = slots["ts"].min().date()
-    last_day = (slots["ts"].max() - pd.Timedelta(hours=longest) - pd.Timedelta(days=1)).date()
-    found = default_replay_day(old, new, work, job_class, params, data)
-    day = col[4].date_input("Day", value=found or DEMO_START.date(), min_value=first_day, max_value=last_day,
-                            key=f"cz_day_{old}_{new}_{work}_{job_class}")
-    if found is None:
-        st.info("For these two cards the cheaper card does not change on any day of the demo week. Pick another pair or day.")
+    last_day = (slots["ts"].max() - pd.Timedelta(hours=longest) - pd.Timedelta(days=1)).normalize()
+    days = [day for day in pd.date_range(DEMO_START, DEMO_END - pd.Timedelta(days=1), freq="D") if day <= last_day] or [DEMO_START]
+    found = default_replay_day(days, old, new, work, job_class, params, data)
+    choice = f"{old}_{new}_{work}_{job_class}"  # a new choice of cards or work starts again at the day that we found
+    if st.session_state.get("cz_choice") != choice:
+        st.session_state["cz_choice"], st.session_state["cz_day"] = choice, found
+        st.session_state.pop("cz_day_kept", None)
+    with row:
+        day = choose("Day", days, "cz_day", {day: f"{day:%a %d %b}" for day in days})
 
     replay = replay_day(old, new, f"{day:%Y-%m-%d}", work, job_class, params, data["changed"], data)
     names = {"old card": f"Old card: {pair_name(old)}", "new card": f"New card: {pair_name(new)}"}
     zones = {"old card": sites.at[old[0], "zone"], "new card": sites.at[new[0], "zone"]}
-    if zones["old card"] == zones["new card"]:
-        st.info("Both cards are in the same zone, so they pay the same price. Only the cards differ.")
-    day_start = pd.Timestamp(day, tz="UTC")
-    zone_slots = slots[slots["zone"].isin(zones.values()) & (slots["ts"] >= day_start)
-                       & (slots["ts"] < day_start + pd.Timedelta(days=1))].sort_values("ts")
-
+    zone_slots = slots[slots["zone"].isin(zones.values()) & (slots["ts"] >= day) & (slots["ts"] < day + pd.Timedelta(days=1))].sort_values("ts")
     runs = views.winner_runs(replay, SLOT)
     total = replay.pivot(index="ts", columns="option", values="total_eur")
     old_wins = int((total["old card"] < total["new card"]).sum())
     times = total.index.tolist()
-    best = views.biggest_lead(replay, "old card") if old_wins else times[0]
-    st.markdown(
-        f"**{day:%A %d %B %Y}.** The old card is cheaper for {old_wins} of {len(times)} start times. "
-        f"The cheaper card changes {len(runs) - 1} time{'s' if len(runs) != 2 else ''} on this day.")
-    chosen = st.select_slider("Start time for the cost split below (UTC)", options=times, value=best,
-                              format_func=lambda ts: f"{ts:%H:%M}", key=f"cz_slot_{old}_{new}_{work}_{job_class}_{day}")
-    show(replay_figure(replay, zone_slots, names, zones, chosen), "replay")
+    slot_key = f"cz_slot_{choice}_{day:%Y%m%d}"
+    chosen = st.session_state.get(slot_key, views.biggest_lead(replay, "old card") if old_wins else times[0])
+    row = replay[replay["ts"] == chosen].set_index("option")
 
-    at_slot = replay[replay["ts"] == chosen]
-    row = at_slot.set_index("option")
-    st.markdown(f"**Cost split for a start at {chosen:%H:%M} UTC.** The work is {work:g} H100-hour{'s' if work != 1 else ''} "
-                f"of {CLASS_LABELS[job_class]} on one GPU.")
-    left, right = st.columns([6, 5])
-    with left:
-        show(replay_split_figure(at_slot, names), "replay_split")
-    with right:
-        facts = pd.DataFrame({
-            "Hours for the job": row["hours"], "Energy (kWh)": row["energy_kwh"], "CO2 (kg CO2e)": row["co2_kg"],
-            "Electricity (EUR)": row["elec_eur"], "Carbon price (EUR)": row["carbon_eur"], "Wear (EUR)": row["wear_eur"],
-            "Total (EUR)": row["total_eur"]}).loc[list(OPTION_COLOUR)]
-        facts.index = ["Old card", "New card"]
-        st.dataframe(facts.T.style.format("{:.3f}"), width="stretch")
-    adders = {option: sites.at[pair[0], "adder_eur_mwh"] for option, pair in (("old card", old), ("new card", new))}
-    if adders["old card"] == adders["new card"]:
-        fee = f"{adders['old card']:.0f} EUR/MWh at both sites"
-    else:
-        fee = f"{adders['old card']:.0f} EUR/MWh at the old card's site, {adders['new card']:.0f} EUR/MWh at the new card's site"
-    st.caption(
-        f"Assumed: the two cards (their age and value come from the invented fleet), the wear model, the PUE of each site, "
-        f"and the fee added to the price ({fee}). Real: the prices, the carbon intensity, the temperature and the card speeds. "
-        f"Carbon price: {params.carbon_price_eur_t:,.2f} EUR/t. The cost of moving the data is left out: both cards get the same job.")
+    fees = {option: sites.at[pair[0], "adder_eur_mwh"] for option, pair in (("old card", old), ("new card", new))}
+    fee = (f"{fees['old card']:.0f} EUR/MWh at both sites" if fees["old card"] == fees["new card"]
+           else f"{fees['old card']:.0f} and {fees['new card']:.0f} EUR/MWh")
+    put(style.quiet(f"The same job on both cards: {work:g} H100-hour{'s' if work != 1 else ''} of {CLASS_LABELS[job_class]} on one GPU. "
+                    f"Real: prices, grid carbon, temperature, card speeds. Assumed: card age and value, wear, PUE, and a fee of {fee}."
+                    + (" Both cards are in the same zone, so they pay the same price." if zones["old card"] == zones["new card"] else "")))
+
+    def card_tile(option: str, label: str) -> dict:
+        return {"label": f"{label}, start {chosen:%H:%M} UTC", "value": f"{row.at[option, 'total_eur']:.3f}", "unit": "EUR",
+                "note": f"{row.at[option, 'hours']:.2f} h · {row.at[option, 'energy_kwh']:.2f} kWh · {views.fmt_co2(row.at[option, 'co2_kg'])}"}
+
+    put(style.tiles([
+        {"label": "The old card is cheaper for", "value": f"{old_wins}", "unit": f"of {len(times)} start times"},
+        {"label": "The cheaper card changes", "value": f"{len(runs) - 1}", "unit": f"time{'s' if len(runs) != 2 else ''} on this day",
+         "note": "" if len(runs) > 1 else "pick another pair of cards or another day"},
+        card_tile("old card", "Old card"), card_tile("new card", "New card")]))
+
+    chart(replay_figure(replay, zone_slots, names, zones, chosen), 520, "replay", right=56)
+    st.select_slider("Start time of the job (UTC)", options=times, value=chosen, format_func=lambda ts: f"{ts:%H:%M}",
+                     key=slot_key, label_visibility="collapsed")
+
+    part_names = {"elec_eur": "Electricity", "carbon_eur": "Carbon price", "wear_eur": "Wear"}
+    split = style.bars([{"label": names[option], "text": f"{row.at[option, 'total_eur']:.3f}",
+                         "parts": [(row.at[option, column], PART_COLOUR[part_names[column]],
+                                    f"{part_names[column]}: {row.at[option, column]:.3f} EUR") for column in REPLAY_PARTS]}
+                        for option in OPTION_COLOUR])
+    numbers = pd.DataFrame({
+        "Hours for the job": row["hours"], "Energy (kWh)": row["energy_kwh"], "CO2 (kg CO2e)": row["co2_kg"],
+        "Electricity (EUR)": row["elec_eur"], "Carbon price (EUR)": row["carbon_eur"], "Wear (EUR)": row["wear_eur"],
+        "Total (EUR)": row["total_eur"]}).loc[list(OPTION_COLOUR)]
+    numbers.index = ["Old card", "New card"]
+    put(style.board([
+        style.panel(style.head("Cost split", "EUR", f"start at {chosen:%H:%M} UTC · the cost of a move is left out"), split),
+        style.panel(style.head("The numbers", "", f"carbon price {params.carbon_price_eur_t:,.2f} EUR/t"),
+                    style.table(numbers.T.rename_axis(""), {"Old card": "{:.3f}", "New card": "{:.3f}"}))]))
+    put(style.legend({names["old card"]: OPTION_COLOUR["old card"], names["new card"]: OPTION_COLOUR["new card"],
+                      **{part: PART_COLOUR[part] for part in part_names.values()}}))
 
 
-# --- Tab 5: one job ------------------------------------------------------------------------------
+# --- Screen: Job --------------------------------------------------------------------------------------
 def pick_random_job(job_ids: list) -> None:
     """Put a random job in the job picker."""
     st.session_state["job_pick"] = random.choice(job_ids)
 
 
-def job_tab(data: dict) -> None:
-    """Tab 5: one job, where each strategy put it, and one sentence built from the numbers."""
-    st.subheader("Why did this job run there?")
+def job_screen(data: dict) -> None:
+    """One job, where each strategy put it, and one sentence built from the numbers."""
     jobs, placements = data["jobs"], data["placements"]
     sites = data["sites"].set_index("site")
     job_ids = jobs.loc[jobs["job"].isin(placements["job"]), "job"].tolist()
     if not job_ids:
         st.warning(f"No job of the job table is in the placement table. {BUILD_HINT}")
         return
-    col = st.columns([3, 1, 4])
-    job_id = col[0].selectbox("Job", job_ids, key="job_pick")
-    col[1].markdown("&nbsp;")
-    col[1].button("Random job", on_click=pick_random_job, args=(job_ids,), key="job_random")
-
+    with bar():
+        job_id = st.selectbox("Job", job_ids, key="job_pick", width=250, label_visibility="collapsed")
+        st.button("Random job", on_click=pick_random_job, args=(job_ids,), key="job_random")
     job = jobs[jobs["job"] == job_id].iloc[0]
     rows = placements[placements["job"] == job_id].set_index("strategy")
-    if {"ours", "operational"} <= set(rows.index):
-        st.info(views.job_sentence(job, rows.loc["ours"], rows.loc["operational"], sites["city"].to_dict()))
-    st.caption("This sentence is a template that is filled with the numbers below. No language model writes it.")
+    city = sites["city"].to_dict()
+    both = {"ours", "operational"} <= set(rows.index)
 
-    left, right = st.columns([4, 7])
-    with left:
-        st.markdown("**The job**")
-        facts = [
-            ("Job class", CLASS_LABELS.get(job["job_class"], job["job_class"]), "assumed"),
-            ("GPUs", f"{int(job['k_gpus'])}", "real"),
-            ("Memory for each GPU", f"{job['mem_gb']:.1f} GB", "real"),
-            ("Work", f"{job['work_h100_h']:.3f} H100-hours", "real length, our speed table"),
-            ("Arrives", f"{job['submit_ts']:%a %d %b %H:%M} UTC", "real, moved onto the demo week"),
-            ("Deadline", f"{job['deadline_ts']:%a %d %b %H:%M} UTC", "assumed"),
-            ("Home site", f"{sites['city'].get(job['home_site'], job['home_site'])} ({job['home_site']})", "assumed"),
-            ("Data must stay at home", "yes" if job["stay_local"] else "no", "assumed"),
-            ("Number format", str(job["precision"]), "assumed"),
-        ]
-        if "trace_gpu_type" in job.index:
-            facts.append(("GPU type in the trace", str(job["trace_gpu_type"]), "real"))
-        if "trace_duration_h" in job.index:
-            facts.append(("Length in the trace", f"{job['trace_duration_h']:.2f} h", "real"))
-        st.table(pd.DataFrame(facts, columns=["Field", "Value", "Real or assumed"]).set_index("Field"))
-    with right:
-        st.markdown("**Where each strategy put it**")
-        placed = rows.reindex([s for s in STRATEGIES if s in rows.index])
-        shown = pd.DataFrame({
-            "Site": placed["site"].map(lambda s: sites["city"].get(s, "not placed")),
-            "Card type": placed["card_type"],
-            "Start (UTC)": placed["start_ts"].dt.strftime("%a %d %b %H:%M"),
-            "End (UTC)": placed["end_ts"].dt.strftime("%a %d %b %H:%M"),
-            "Total (EUR)": placed["total_eur"], "Electricity (EUR)": placed["elec_eur"],
-            "Carbon price (EUR)": placed["carbon_eur"], "Wear (EUR)": placed["wear_eur"],
-            "Moving data (EUR)": placed["move_eur"], "CO2 (kg CO2e)": placed["co2_kg"], "Energy (kWh)": placed["energy_kwh"],
-            "Missed deadline rule": placed["fallback"].map({True: "yes", False: "no"}),
-        })
-        shown.index = [STRATEGY_LABELS.get(s, s) for s in shown.index]
-        numbers = shown.select_dtypes("number").columns
-        shown[numbers] = shown[numbers].map(lambda value: "-" if pd.isna(value) else f"{value:.3f}")
-        st.table(shown.fillna("-").astype(str).T)
-    st.caption("Assumed: the job class, the deadline, the home site, the number format and if the data must stay at home. "
-               "Real: the number of GPUs, the memory, the length and the arrival time (Alibaba 2020 trace).")
+    if both:
+        put(style.text(views.job_sentence(job, rows.loc["ours"], rows.loc["operational"], city)))
+
+    def cost_tile(strategy: str) -> dict:
+        placed = rows.loc[strategy]
+        if placed["site"] == "":
+            return {"label": STRATEGY_LABELS[strategy], "value": "-", "note": "not placed"}
+        return {"label": STRATEGY_LABELS[strategy], "value": f"{placed['total_eur']:.3f}", "unit": "EUR",
+                "note": f"{city.get(placed['site'], placed['site'])} · {int(job['k_gpus'])} x {placed['card_type']} · "
+                        f"{placed['start_ts']:%a %d %b %H:%M} UTC"}
+
+    if both:
+        ours, base = rows.loc["ours"], rows.loc["operational"]
+        items = [cost_tile("ours"), cost_tile("operational")]
+        if ours["site"] != "":
+            wait_h = (ours["start_ts"] - job["submit_ts"]) / HOUR
+            items += [
+                {"label": "CO2 of this job with our router", **value_and_unit(views.fmt_co2(ours["co2_kg"])),
+                 "note": f"baseline: {views.fmt_co2(base['co2_kg'])}" if base["site"] != "" else ""},
+                {"label": "Start after it arrives", "value": f"{wait_h:.1f}", "unit": "h",
+                 "note": "missed the deadline rule" if bool(ours["fallback"]) else f"deadline {job['deadline_ts']:%a %d %b %H:%M} UTC",
+                 "tone": "bad" if bool(ours["fallback"]) else ""}]
+        put(style.tiles(items))
+
+    # The rail: the job. What the trace says is real. What our rules add is assumed.
+    from_trace = [("GPUs", f"{int(job['k_gpus'])}"), ("Memory", f"{job['mem_gb']:.1f} GB per GPU"),
+                  ("Arrives", f"{job['submit_ts']:%a %d %b %H:%M}")]
+    if "trace_duration_h" in job.index:
+        from_trace.append(("Length", f"{job['trace_duration_h']:.2f} h"))
+    if "trace_gpu_type" in job.index:
+        from_trace.append(("GPU type", str(job["trace_gpu_type"])))
+    our_rules = [("Job class", CLASS_LABELS.get(job["job_class"], job["job_class"])), ("Work", f"{job['work_h100_h']:.3f} H100-h"),
+                 ("Deadline", f"{job['deadline_ts']:%a %d %b %H:%M}"), ("Home site", city.get(job["home_site"], job["home_site"])),
+                 ("Stays at home", "yes" if job["stay_local"] else "no"), ("Number format", str(job["precision"]))]
+    rail = style.rail(style.heading("From the trace", "real"), style.states(from_trace),
+                      style.heading("Our rules", "assumed"), style.states(our_rules))
+
+    # The board: where each strategy put the job, and what it costs there.
+    placed = rows.reindex([s for s in STRATEGIES if s in rows.index])
+    placed = placed[placed["site"] != ""]  # a strategy that did not place the job has no row
+    where = pd.DataFrame({
+        "Site": placed["site"].map(lambda s: city.get(s, s)),
+        "Cards": [f"{len(cards)} x {card_type}" for cards, card_type in zip(placed["cards"], placed["card_type"], strict=True)],
+        "Start": placed["start_ts"].dt.strftime("%a %d %b %H:%M"),
+        "End": placed["end_ts"].dt.strftime("%a %d %b %H:%M"),
+        "Deadline rule": placed["fallback"].map({True: "missed", False: "met"}),
+        "Energy (kWh)": placed["energy_kwh"], "CO2 (kg CO2e)": placed["co2_kg"], "Total (EUR)": placed["total_eur"],
+    })
+    where.index = [STRATEGY_LABELS.get(s, s) for s in placed.index]
+    cost = style.bars([{"label": STRATEGY_LABELS.get(s, s), "strong": s == "ours", "text": f"{row['total_eur']:.3f}",
+                        "parts": [(row[column], PART_COLOUR[part], f"{part}: {row[column]:.3f} EUR") for column, part in COST_PARTS.items()]}
+                       for s, row in placed.iterrows()])
+    co2 = style.bars([{"label": STRATEGY_LABELS.get(s, s), "strong": s == "ours", "text": views.fmt_co2(row["co2_kg"]),
+                       "parts": [(row["co2_kg"], BLUE if s == "ours" else NEUTRAL, "")]} for s, row in placed.iterrows()])
+    put(style.main(rail, style.board([
+        style.panel(style.head("Where each strategy put it", "", "times are UTC"),
+                    style.table(where.rename_axis("Strategy"), {"Energy (kWh)": "{:.3f}", "CO2 (kg CO2e)": "{:.3f}", "Total (EUR)": "{:.3f}"},
+                                strong=STRATEGY_LABELS["ours"]), wide=True),
+        style.panel(style.head("Cost of this job", "EUR"), cost),
+        style.panel(style.head("CO2 of this job", "from electricity"), co2)])))
+    put(style.legend(PART_COLOUR))
+    put(style.quiet("The sentence at the top is a template that is filled with these numbers. No language model writes it."))
 
 
-# --- Tab 6: real and assumed ---------------------------------------------------------------------
+# --- Screen: Data -------------------------------------------------------------------------------------
 PARAM_NOTES = {
     "carbon_price_eur_t": ("Carbon price, EUR for each tonne of CO2", "Real (EU ETS)"),
     "activation_energy_ev": ("Activation energy of the heat rule (Arrhenius), eV", "Assumed"),
@@ -825,8 +844,8 @@ NOT_MODELLED = [
     "Jobs that pause. Each job runs in one block, on one site.",
     f"A queue from the week before. The fleet is empty on {DEMO_START:%A}.",
     "The cost of waiting. A job that waits inside its deadline pays nothing for it.",
-    "No language model. The sentence in the tab 'One job' is a template.",
-    "No map. A bar chart shows the same numbers.",
+    "No language model. The sentence on the screen 'Job' is a template.",
+    "No map. The screen 'Fleet' shows the same numbers for each site.",
 ]
 
 
@@ -873,10 +892,10 @@ def facts_table(data: dict) -> pd.DataFrame:
         ("Manufacturing CO2 of a card", "Real for the H100, estimated for the others", "NVIDIA product carbon footprint (H100)",
          "Used only for the GPUs not bought, and for a failed card that is replaced."),
         ("Share of each group of cards in a real cluster", "Real", "Machine table (pai_machine_spec.csv) of the Alibaba GPU cluster trace 2020",
-         f"{cluster}It is the cluster that the jobs come from. The four groups are our reading of its card types. See the table below."),
+         f"{cluster}It is the cluster that the jobs come from. The four groups are our reading of its card types. See the screen 'Fleet'."),
         ("The fleet: cards, servers, ages", "Assumed", "config/fleet.csv", fleet_note),
         ("Which card of today stands for each group", "Assumed", "Our rule",
-         "The real cluster has the cards of 2020. We put cards of today in their place. See the table below."),
+         "The real cluster has the cards of 2020. We put cards of today in their place. See the screen 'Fleet'."),
         ("The sites: type, place in a zone", "Assumed", "config/router_sites.csv",
          f"{sites_note} Invented: is_mock is True on {sites['is_mock'].mean():.0%} of the rows. Only the zone and the city are real."),
         ("Job class, number format, deadline, home site, stay at home", "Assumed", "Our rules",
@@ -901,7 +920,7 @@ def facts_table(data: dict) -> pd.DataFrame:
         ("Scale of the failure curve (Weibull)", "Assumed", "Titan fit with our assumption on its load",
          f"Scale = {results.get('weibull_eta_flh', float('nan')):,.0f} full-load hours."),
         ("Market value of each card", "Assumed", "config/fleet.csv", "A new price that halves with age."),
-        ("Restart, start and move costs", "Assumed", "Flat values", "See the table of model numbers below."),
+        ("Restart, start and move costs", "Assumed", "Flat values", "See the model numbers."),
     ]
     return pd.DataFrame(rows, columns=["Input", "Status", "Source", "Note"]).set_index("Input")
 
@@ -915,53 +934,58 @@ def params_table(results: dict) -> pd.DataFrame:
         meaning, status = PARAM_NOTES.get(name, ("", "Assumed"))
         rows.append({"Name": name, "Value": f"{value:g}" if isinstance(value, (int, float)) else str(value),
                      "Meaning": meaning, "Status": status})
-    return pd.DataFrame(rows).set_index("Name")
+    return pd.DataFrame(rows, columns=["Name", "Value", "Meaning", "Status"]).set_index("Name")
 
 
-def facts_tab(data: dict) -> None:
-    """Tab 6: what is real, what is assumed, what is not modelled."""
+def numbers_as_text(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """Return (the table with its numbers written as text, the formats that put these columns at the right of the table)."""
+    shown = frame.copy()
+    whole, other = frame.select_dtypes("integer").columns, frame.select_dtypes("float").columns
+    shown[whole] = frame[whole].map("{:,}".format)
+    shown[other] = frame[other].map(fmt_number)
+    return shown, dict.fromkeys([*whole, *other], "{}")
+
+
+def data_screen(data: dict) -> None:
+    """What is real, what is assumed, what is not modelled, and the tables behind the fleet."""
     results = data["results"]
-    st.subheader("What is real, what is assumed")
-    st.markdown("The grid data and the jobs are **real**. The fleet, the wear model and the deadlines are **assumed**. "
-                "So the savings are the result of a model, not a measurement.")
-    st.table(facts_table(data))
-
-    st.subheader("The cards at each site")
-    st.markdown(views.fleet_sentence(data["fleet"]) or "The sites do not have the same cards. See the fleet table at the end of this tab.")
-    mix = views.mix_table(mix_shares(), CARD_GROUP, TRACE_GROUP).rename(columns={
-        "group": "Group of cards", "cards_in_real_cluster": "Cards in the real cluster (2020)",
-        "cards_of_today": "Cards of today in our fleet", "real_cluster_pct": "Share in the real cluster (%)",
-        "our_site_pct": "Share at each of our sites (%)"})
-    st.dataframe(mix.style.format({"Share in the real cluster (%)": "{:.1f}", "Share at each of our sites (%)": "{:.1f}"}),
-                 hide_index=True, width="content")
-    st.caption("Real: the share in the real cluster (GPUs counted in the machine table of the trace). "
-               "Assumed: the four groups, and which cards of today stand for each group. "
-               "MISC is the name of the trace for older card types. "
-               "Our shares are not the same as the real ones because one site is small and its cards come in whole servers.")
-
-    st.subheader("The numbers of the cost model in this run")
-    st.table(params_table(results))
-    st.caption(f"Assumed: every number in this table except the carbon price and the shape of the failure curve. "
-               f"Results made at {results.get('made_at', 'an unknown time')}.")
-
-    st.subheader("Not modelled")
-    st.markdown("\n".join(f"- {line}" for line in NOT_MODELLED))
-
-    st.subheader("The tables behind the fleet")
-    with st.expander("Sites (assumed: type, PUE, fee, stays on)"):
-        st.dataframe(data["sites"].set_index("site"), width="stretch")
-    with st.expander("Card types (real: Epoch AI. Assumed: idle power, and every row with is_mock = True)"):
-        st.dataframe(data["specs"].set_index("card_type"), width="stretch")
-    with st.expander("Fleet by site and card type (assumed)"):
-        fleet = data["fleet"].groupby(["site", "card_type"]).agg(
-            cards=("card", "size"), mean_age_full_load_hours=("age_flh", "mean"), mean_value_eur=("value_eur", "mean"))
-        st.dataframe(fleet.style.format("{:,.0f}"), width="stretch")
+    facts = facts_table(data)
+    tables = {
+        "Inputs": (lambda: facts, "Every input of the model, and if it is real or assumed."),
+        "Model numbers": (lambda: params_table(results), ("The numbers of the cost model in this run. "
+                          "Assumed: every number except the carbon price and the shape of the failure curve.")),
+        "Not modelled": (lambda: pd.DataFrame(index=pd.Index(NOT_MODELLED, name="What the model leaves out")),
+                         "The savings are the result of a model, not a measurement."),
+        "Sites": (lambda: data["sites"].set_index("site"), "Assumed: the type, the PUE, the fee and if the site stays on. Real: the zone and the city."),
+        "Card types": (lambda: data["specs"].set_index("card_type"), "Real: Epoch AI. Assumed: the idle power, and every row with is_mock = True."),
+        "Fleet": (lambda: data["fleet"].groupby(["site", "card_type"], sort=False).agg(
+            cards=("card", "size"), mean_age_full_load_hours=("age_flh", "mean"), mean_value_eur=("value_eur", "mean")).reset_index(
+            ).set_index("site"), "Assumed: every card of the fleet, its age and its value."),
+    }
+    with bar():
+        name = choose("Table", list(tables), "data_table")
+        readout("Results made", str(results.get("made_at", "at an unknown time"))[:16].replace("T", " "), "UTC")
+    make_table, line = tables[name]
+    put(style.quiet(line))
+    carbon = results.get("carbon_price", {})
+    put(style.tiles([
+        {"label": "Real inputs", "value": f"{facts['Status'].str.startswith('Real').sum()}", "note": "grid, weather, jobs, card specs"},
+        {"label": "Assumed inputs", "value": f"{(facts['Status'] == 'Assumed').sum()}", "note": "fleet, sites, deadlines, wear, moves"},
+        {"label": "Carbon price" + (" (FALLBACK)" if carbon.get("is_fallback") else " (real)"),
+         "value": f"{carbon.get('eur_t', results.get('params', {}).get('carbon_price_eur_t', float('nan'))):,.2f}", "unit": "EUR/t",
+         "note": f"EU ETS, read on {carbon['date']}" if carbon.get("date") else "EU ETS"},
+        {"label": "Mock data", "value": "yes" if results.get("slots_are_mock") or results.get("jobs_are_mock") else "no",
+         "note": "prices, grid carbon, temperature and jobs"}]))
+    put(style.table(*numbers_as_text(make_table())))
 
 
-# --- The page ------------------------------------------------------------------------------------
+# --- The page -----------------------------------------------------------------------------------------
+SCREEN_FUNCTIONS = dict(zip(SCREENS, [live_screen, savings_screen, checks_screen, fleet_screen, timeline_screen, replay_screen,
+                                      job_screen, data_screen], strict=True))
+
+
 def main() -> None:
-    """Draw the page: title, warnings, and the six tabs."""
-    st.title("Idle-GPU router")
+    """Draw the page: the top with the buttons of the screens, the warnings, and the chosen screen."""
     folder = contracts.router_folder()
     if folder is None:
         st.error(f"The result files are not there. {BUILD_HINT}")
@@ -973,9 +997,12 @@ def main() -> None:
         st.stop()
     results = data["results"]
 
-    st.markdown("We send each compute job to a GPU that already exists and is idle, at the place and hour where power is "
-                "cheap and clean. This page shows one week: real jobs, real prices and real grid carbon, on an **assumed** fleet. "
-                + (views.fleet_sentence(data["fleet"]) or ""))
+    with st.container(horizontal=True, vertical_alignment="center", key="top"):
+        st.html(style.block(style.title("Idle-GPU router"), wide=False), width="content")
+        screen = choose("Screen", SCREENS, "screen")
+        st.html(style.block(style.facts(
+            f"{DEMO_START:%d} to {DEMO_END - SLOT:%d %b %Y} · {results.get('jobs', len(data['jobs'])):,} jobs · "
+            f"{results.get('cards', len(data['fleet'])):,} GPUs · {data['fleet']['site'].nunique()} sites"), wide=False), width="content")
     if results.get("slots_are_mock"):
         st.error("WARNING: the prices, carbon intensity and temperature are MOCK data. They are invented. No number on this page is real.")
     if results.get("jobs_are_mock"):
@@ -983,13 +1010,13 @@ def main() -> None:
     known = data["placements"]["job"].isin(data["jobs"]["job"]).mean()
     if known < 1:
         st.warning(f"The job table and the placement table do not match: {1 - known:.0%} of the placed jobs are not in the job table. "
-                   f"The job table is newer. Run `python -m src.schedule` again. Until then the tabs 'Timeline' and 'One job' are not complete.")
-    if "carbon_step" in st.session_state and not results.get("carbon_price_steps"):
-        del st.session_state["carbon_step"]
+                   f"The job table is newer. Run `python -m src.schedule` again. Until then the screens 'Timeline' and 'Job' are not complete.")
 
-    for tab, draw in zip(st.tabs(TABS), [savings_tab, queue_tab, timeline_tab, replay_tab, job_tab, facts_tab], strict=True):
-        with tab:
-            draw(data)
+    if screen == "Live":  # the live job queue has its own frame
+        live_screen(data)
+    else:
+        with st.container(key="stage"):
+            SCREEN_FUNCTIONS[screen](data)
 
 
 main()
