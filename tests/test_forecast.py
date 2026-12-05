@@ -1,7 +1,10 @@
+import subprocess
+import sys
+
 import numpy as np
 import pandas as pd
 
-from src.contracts import FORECAST_COLUMNS
+from src.contracts import FORECAST_COLUMNS, ROOT
 from src.forecast import (
     DECISION_HOUR_UTC,
     FEATURES,
@@ -77,3 +80,14 @@ def test_model_learns_a_link_between_price_and_carbon():
     grid["ci_g_kwh"] = 3.0 * grid["price_eur_mwh"] + 20.0
     table = scores(backtest(grid, days=5))
     assert (table["mae_model"] < 0.5 * table["mae_baseline"]).all()
+
+
+def test_the_code_of_the_app_loads_without_lightgbm():
+    """The app imports these files to show a saved forecast. It trains no model.
+
+    On a Mac, LightGBM does not load without the library "libomp". The app must start there too.
+    So no file may import LightGBM at the top: only the function that trains a model imports it.
+    """
+    code = "import sys; sys.modules['lightgbm'] = None; import src.forecast, src.replay, src.rank, src.advice, src.mock"
+    result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr

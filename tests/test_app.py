@@ -1,3 +1,5 @@
+import sys
+
 import pandas as pd
 import pytest
 import streamlit as st
@@ -137,6 +139,16 @@ def test_app_starts_with_the_saved_copy_of_real_data(saved_copy_only):
     assert not app.exception
     assert not app.error  # no MOCK warning
     assert any("saved copy" in caption.value for caption in app.caption)
+
+
+def test_app_shows_the_saved_data_on_a_computer_where_lightgbm_does_not_load(saved_copy_only, monkeypatch):
+    """The saved copy has the forecast in it, so the app trains no model. It must not need LightGBM."""
+    monkeypatch.setitem(sys.modules, "lightgbm", None)  # "import lightgbm" now fails
+    app = AppTest.from_file(APP, default_timeout=120).run()
+
+    assert not app.exception
+    assert not app.error
+    assert app.subheader[0].value.startswith("Run the job in ")
 
 
 def test_the_video_script_gives_the_same_answers_as_the_app(saved_copy_only):

@@ -40,6 +40,8 @@ The first command takes about 5 minutes. It saves each response in `data/cache/`
 
 To get the data of the pitch again, add an end date to the first command: `python -m src.build_grid --days 365 --end 2026-12-04`.
 
+On a Mac, the second command can stop with an error that names `libomp`. The forecast model (LightGBM) needs this library. Install it with `brew install libomp`. The app does not need it: the app reads the forecast from a file.
+
 The app reads the folder `data/` first. If `data/` has no files, it reads `saved_data/`. If that is also empty, it shows MOCK data with a red warning.
 
 **If the numbers in the app are not the numbers in the pitch:** you have old files in `data/`. Run `python -m src.replay` again, or delete the `.parquet` files in `data/`.

@@ -17,7 +17,6 @@ were known at the decision time of that day. It never sees the future.
 
 import argparse
 
-import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
@@ -98,8 +97,12 @@ def zone_features(zone_grid: pd.DataFrame) -> pd.DataFrame:
     return out.rename_axis("ts")
 
 
-def fit(train: pd.DataFrame) -> lgb.LGBMRegressor:
-    """Train one model on the rows of `train` that have a target value."""
+def fit(train: pd.DataFrame):
+    """Train one LightGBM model on the rows of `train` that have a target value. Return the model."""
+    # LightGBM is imported here, and not at the top of the file. The app imports this file to read a saved
+    # forecast. It must start on a computer where LightGBM does not load (on a Mac, LightGBM needs "libomp").
+    import lightgbm as lgb
+
     train = train.dropna(subset=["ci_actual"])
     return lgb.LGBMRegressor(**MODEL_SETTINGS).fit(train[FEATURES], train["ci_actual"])
 
