@@ -7,7 +7,8 @@ build) or from saved_data/ (the copy in Git):
     slots.parquet, jobs.parquet, placements.parquet, results.json
 Build them with:  python -m src.build_grid --slots   and   python -m src.schedule
 
-Screens (tabs): Savings, Timeline, Cross-zone replay, One job, What is real and what is assumed.
+Screens (tabs): Savings, Live job queue, Timeline, Cross-zone replay, One job, What is real and what is assumed.
+The look of the page is in .streamlit/config.toml and src/style.py.
 The design is in docs/DESIGN.md. The table formats are in part 2 of src/contracts.py.
 """
 
@@ -20,18 +21,27 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from src import contracts, views
+from src import contracts, job_queue, views
 from src.contracts import DEMO_END, DEMO_START, REFERENCE_CARD, SPEED_COLUMN, STRATEGIES, Params
 from src.cost import SLOT
 from src.crosszone import COST_PARTS as REPLAY_PARTS
 from src.crosszone import cross_zone_replay
 from src.fleet import CARD_GROUP, TRACE_GROUP, mix_shares
 from src.pue import FREE_BELOW_C, MECH_ABOVE_C
+from src.style import COLOURS, PAGE_CSS, page_mode
 from src.views import CLASS_LABELS, STRATEGY_LABELS, fmt_eur, fmt_number
 
+st.set_page_config(page_title="Idle-GPU router", layout="wide")
+st.html(PAGE_CSS)
+
 # --- Colours: one fixed colour for each thing, the same in all charts (checked for colour blindness) ---
-BLUE, ORANGE, AQUA, YELLOW, MAGENTA, VIOLET = "#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#6a4ce2"
-INK, INK_SOFT, GRID, AXIS, SURFACE, NEUTRAL = "#191919", "#666666", "#e7e7e7", "#c2c2c2", "#ffffff", "#9c9c9c"
+# The page has a light and a dark look. Each look has its own step of the same colours (src/style.py).
+MODE = page_mode(st.context.theme.type)
+LOOK = COLOURS[MODE]
+BLUE, ORANGE, AQUA, YELLOW, MAGENTA, VIOLET = (LOOK[name] for name in ("blue", "orange", "aqua", "yellow", "magenta", "violet"))
+INK, INK_SOFT, GRID, AXIS, SURFACE, NEUTRAL = (LOOK[name] for name in ("ink", "ink_soft", "grid", "axis", "surface", "neutral"))
+ON_STRONG, ON_PALE = LOOK["on_strong"], LOOK["on_pale"]  # text inside a bar
+CLEAR = "rgba(0,0,0,0)"  # no fill: the chart shows the page behind it
 PART_COLOUR = {"Electricity": BLUE, "Carbon price": ORANGE, "Wear": AQUA, "Moving data": YELLOW}
 CARD_TYPE_COLOUR = {"H100": BLUE, "A100": ORANGE, "V100": AQUA, "RTX4090": YELLOW, "RTX3090": MAGENTA}
 CLASS_COLOUR = {"training": BLUE, "fine_tuning": ORANGE, "batch_inference": AQUA, "online_inference": YELLOW}
@@ -39,10 +49,8 @@ ORIGIN_COLOUR = {"Job of this site": BLUE, "Moved here from another site": ORANG
 OPTION_COLOUR = {"old card": MAGENTA, "new card": VIOLET}
 FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif'
 
-TABS = ["Savings", "Timeline", "Cross-zone replay", "One job", "What is real, what is assumed"]
+TABS = ["Savings", "Live job queue", "Timeline", "Cross-zone replay", "One job", "What is real, what is assumed"]
 BUILD_HINT = "Run `python -m src.build_grid --slots` and then `python -m src.schedule`."
-
-st.set_page_config(page_title="Idle-GPU router", layout="wide")
 
 
 # --- Data: each file is read one time. A file that changes on disk is read again. -------------------
@@ -77,7 +85,7 @@ def load_data(folder) -> dict:
     data["results"] = read_results(str(paths["results"]), paths["results"].stat().st_mtime)
     config_paths = (contracts.FLEET_PATH, contracts.ROUTER_SITES_PATH, contracts.GPU_SPECS_PATH)
     data["fleet"], data["sites"], data["specs"] = read_config(tuple(p.stat().st_mtime for p in config_paths))
-    data["changed"] = tuple(path.stat().st_mtime for path in paths.values())
+    data["changed"] = tuple(path.stat().st_mtime for path in [*paths.values(), *config_paths])
     return data
 
 
@@ -89,16 +97,16 @@ def model_params(results: dict) -> Params:
 
 # --- Charts: one look for all of them ------------------------------------------------------------
 def style(fig: go.Figure, height: int, legend_right: bool = False, right: int = 30) -> go.Figure:
-    """Give a chart the shared look: white surface, thin grey grid, legend on top, room for the axis labels.
+    """Give a chart the shared look: no background, thin grey grid, legend on top, room for the axis labels.
 
     `legend_right` puts the legend at the top right. Use it when the chart has titles at the top left.
     """
     legend = {"orientation": "h", "yanchor": "bottom", "y": 1.03, "title_text": "", "traceorder": "normal",
               "font": {"color": INK_SOFT}, "x": 1 if legend_right else 0, "xanchor": "right" if legend_right else "left"}
     fig.update_layout(
-        template="none", height=height, paper_bgcolor=SURFACE, plot_bgcolor=SURFACE,
+        template="none", height=height, paper_bgcolor=CLEAR, plot_bgcolor=CLEAR,
         font={"family": FONT, "size": 13, "color": INK}, margin={"l": 10, "r": right, "t": 50, "b": 10},
-        legend=legend, hoverlabel={"bgcolor": SURFACE, "font": {"family": FONT, "color": INK}},
+        legend=legend, hoverlabel={"bgcolor": SURFACE, "bordercolor": AXIS, "font": {"family": FONT, "color": INK}},
     )
     axis = {"gridcolor": GRID, "linecolor": AXIS, "zeroline": False, "automargin": True, "ticks": "",
             "tickfont": {"color": INK_SOFT, "size": 12}, "title_font": {"color": INK_SOFT, "size": 12}, "title_standoff": 10}
@@ -143,7 +151,7 @@ def cost_split_figure(table: pd.DataFrame) -> go.Figure:
 def measures_figure(table: pd.DataFrame) -> go.Figure:
     """Three small bar charts next to each other: CO2, energy and the jobs that missed the deadline rule."""
     measures = [("co2_kg", "CO2 from electricity (kg CO2e)"), ("energy_kwh", "Energy (kWh)"),
-                ("fallbacks", "Jobs that missed the deadline rule")]
+                ("fallbacks", "Missed deadline rule (jobs)")]
     labels = [STRATEGY_LABELS.get(s, s) for s in table.index]
     colours = [BLUE if s == "ours" else NEUTRAL for s in table.index]
     fig = make_subplots(rows=1, cols=3, shared_yaxes=True, subplot_titles=[title for _, title in measures],
@@ -171,7 +179,7 @@ def work_share_figure(share: pd.DataFrame) -> go.Figure:
             y=labels, x=values, name=card_type, orientation="h", width=0.5,
             marker={"color": CARD_TYPE_COLOUR.get(card_type, NEUTRAL), "line": {"color": SURFACE, "width": 2}},
             text=[f"{v:.0f} %" if v >= 6 else "" for v in values], textposition="inside", insidetextanchor="middle",
-            textfont={"color": INK if card_type in ("RTX4090",) else SURFACE},
+            textfont={"color": ON_PALE if card_type in ("RTX4090", "RTX3090") else ON_STRONG},
             hovertemplate="%{y}<br>" + card_type + ": %{x:.1f} % of the work<extra></extra>"))
     fig.update_layout(barmode="stack", barcornerradius=4, uniformtext={"minsize": 11, "mode": "hide"})
     fig.update_yaxes(autorange="reversed", showgrid=False)
@@ -256,7 +264,7 @@ def savings_tab(data: dict) -> None:
         "**Our router:** each job goes to the site, card type and start time with the lowest total cost "
         "(electricity + carbon price + wear + moving data). The deadline is a hard rule: "
         "a job is late only if no free card can meet its deadline when the job is placed.")
-    col = st.columns(4)
+    col = [column.container(border=True, height="stretch") for column in st.columns(4)]
     col[0].metric("Cost saved in the week", fmt_eur(saved["eur_saved"]))
     col[0].caption(f"{saved['eur_saved_share']:.1%} less than the baseline ({fmt_eur(table.at['operational', 'total_eur'])}). "
                    "Counted for the jobs that arrive in the week. Some of them run in the days after it.")
@@ -444,7 +452,44 @@ def savings_tab(data: dict) -> None:
                    + " The schedule is made again for each row. The baseline never moves a job.")
 
 
-# --- Tab 2: timeline -----------------------------------------------------------------------------
+# --- Tab 2: live job queue -----------------------------------------------------------------------
+job_queue_view = st.components.v2.component("job_queue", **job_queue.page_parts())
+
+
+@st.cache_data(show_spinner=False)
+def queue_film(changed: tuple, mode: str, _data: dict) -> dict | None:
+    """Return the data of the live job queue. It is made one time for each set of files and each look of the page."""
+    colours = {"home": COLOURS[mode]["blue"], "moved": COLOURS[mode]["orange"]}  # the colours of the tab 'Timeline'
+    return job_queue.queue_data(_data["jobs"], _data["placements"], _data["fleet"], _data["sites"], _data["slots"],
+                                _data["results"], colours)
+
+
+def queue_tab(data: dict) -> None:
+    """Tab 2: the week as a film. The jobs arrive, the router plans them, and the cards of each site run them."""
+    st.subheader("The week as a film")
+    st.markdown(
+        "Every job of the week arrives at its real time. The router plans it when it arrives: a site, cards and a start time. "
+        "Each site is a panel with one row for each of its GPUs. Pick a strategy to see where it puts the same jobs.")
+    film = queue_film(data["changed"], MODE, data)
+    if film is None:
+        st.info(f"The job table, the placement table and the fleet do not fit together, so there is no film. {BUILD_HINT}")
+        return
+    job_queue_view(data=film, key="job_queue")
+    scale = data["results"].get("scale")
+    st.caption(
+        "The film plays the result files again. It does not run the scheduler and it invents nothing. "
+        "The numbers count each job when it arrives. At the end of the film they are the totals of the tab 'Savings'. Times are UTC."
+        + (f" The saving times {scale['factor']:.1f} is an estimate for a cluster of {scale['real_cluster_gpus']:,} GPUs. "
+           "We did not simulate a fleet of that size." if views.scale_sentence(scale) else ""))
+    cards = views.cards_at_each_site(data["fleet"])
+    st.caption(
+        "Assumed: the fleet" + (f" (every site has the same cards: {cards})" if cards else "")
+        + ", and the home site, the class and the deadline of each job. "
+        "Real: the arrival time and the number of GPUs of each job, its length in the trace, "
+        "and the day-ahead price and the carbon intensity next to each site.")
+
+
+# --- Tab 3: timeline -----------------------------------------------------------------------------
 @st.cache_data(show_spinner=False)
 def timeline_bars(strategy: str, site: str, changed: tuple, _data: dict) -> pd.DataFrame:
     """Return the bars of one strategy and site (one row for each job and card)."""
@@ -488,7 +533,7 @@ def timeline_figure(bars: pd.DataFrame, cards: pd.DataFrame, zone_slots: pd.Data
 
 
 def timeline_tab(data: dict) -> None:
-    """Tab 2: one row for each card of one site, jobs as bars, with the price of the zone on the same time axis."""
+    """Tab 3: one row for each card of one site, jobs as bars, with the price of the zone on the same time axis."""
     st.subheader("When and where the jobs run")
     sites = data["sites"].set_index("site")
     col = st.columns([2, 2, 3, 3])
@@ -522,7 +567,7 @@ def timeline_tab(data: dict) -> None:
         "Real: the price, the carbon intensity, and the size, length and arrival time of each job.")
 
 
-# --- Tab 3: cross-zone replay --------------------------------------------------------------------
+# --- Tab 4: cross-zone replay --------------------------------------------------------------------
 def card_hours(specs: pd.DataFrame, card_type: str, work_h100_h: float, job_class: str) -> float:
     """Hours that a card type needs for the work."""
     return work_h100_h / float(specs.set_index("card_type").at[card_type, SPEED_COLUMN[job_class]])
@@ -577,7 +622,7 @@ def replay_figure(replay: pd.DataFrame, zone_slots: pd.DataFrame, names: dict, z
             base=[start], x=[(end - start) / pd.Timedelta(milliseconds=1)], y=["cheaper"], orientation="h", showlegend=False,
             marker={"color": OPTION_COLOUR[run.winner], "line": {"color": SURFACE, "width": 2}},
             text="old" if run.winner == "old card" else "new", textposition="inside", insidetextanchor="middle",
-            textfont={"color": INK if run.winner == "old card" else SURFACE, "size": 11},
+            textfont={"color": ON_PALE if run.winner == "old card" else ON_STRONG, "size": 11},
             hovertemplate=f"{names[run.winner]}<br>{start:%H:%M} to {end:%H:%M} UTC<extra></extra>"), row=2, col=1)
     fig.add_vline(x=chosen.tz_localize(None), line={"color": INK_SOFT, "width": 1})
     day = replay["ts"].min().tz_localize(None)
@@ -612,7 +657,7 @@ def replay_split_figure(at_slot: pd.DataFrame, names: dict) -> go.Figure:
 
 
 def replay_tab(data: dict) -> None:
-    """Tab 3: an old card in a cheap zone against a new card in a dear zone, over one real day."""
+    """Tab 4: an old card in a cheap zone against a new card in a dear zone, over one real day."""
     st.subheader("Old card in a cheap zone against new card in a dear zone")
     st.markdown(
         "Both cards get the same job. The old card needs more hours and more energy for it. "
@@ -692,14 +737,14 @@ def replay_tab(data: dict) -> None:
         f"Carbon price: {params.carbon_price_eur_t:,.2f} EUR/t. The cost of moving the data is left out: both cards get the same job.")
 
 
-# --- Tab 4: one job ------------------------------------------------------------------------------
+# --- Tab 5: one job ------------------------------------------------------------------------------
 def pick_random_job(job_ids: list) -> None:
     """Put a random job in the job picker."""
     st.session_state["job_pick"] = random.choice(job_ids)
 
 
 def job_tab(data: dict) -> None:
-    """Tab 4: one job, where each strategy put it, and one sentence built from the numbers."""
+    """Tab 5: one job, where each strategy put it, and one sentence built from the numbers."""
     st.subheader("Why did this job run there?")
     jobs, placements = data["jobs"], data["placements"]
     sites = data["sites"].set_index("site")
@@ -758,7 +803,7 @@ def job_tab(data: dict) -> None:
                "Real: the number of GPUs, the memory, the length and the arrival time (Alibaba 2020 trace).")
 
 
-# --- Tab 5: real and assumed ---------------------------------------------------------------------
+# --- Tab 6: real and assumed ---------------------------------------------------------------------
 PARAM_NOTES = {
     "carbon_price_eur_t": ("Carbon price, EUR for each tonne of CO2", "Real (EU ETS)"),
     "activation_energy_ev": ("Activation energy of the heat rule (Arrhenius), eV", "Assumed"),
@@ -874,7 +919,7 @@ def params_table(results: dict) -> pd.DataFrame:
 
 
 def facts_tab(data: dict) -> None:
-    """Tab 5: what is real, what is assumed, what is not modelled."""
+    """Tab 6: what is real, what is assumed, what is not modelled."""
     results = data["results"]
     st.subheader("What is real, what is assumed")
     st.markdown("The grid data and the jobs are **real**. The fleet, the wear model and the deadlines are **assumed**. "
@@ -915,7 +960,7 @@ def facts_tab(data: dict) -> None:
 
 # --- The page ------------------------------------------------------------------------------------
 def main() -> None:
-    """Draw the page: title, warnings, and the five tabs."""
+    """Draw the page: title, warnings, and the six tabs."""
     st.title("Idle-GPU router")
     folder = contracts.router_folder()
     if folder is None:
@@ -942,7 +987,7 @@ def main() -> None:
     if "carbon_step" in st.session_state and not results.get("carbon_price_steps"):
         del st.session_state["carbon_step"]
 
-    for tab, draw in zip(st.tabs(TABS), [savings_tab, timeline_tab, replay_tab, job_tab, facts_tab], strict=True):
+    for tab, draw in zip(st.tabs(TABS), [savings_tab, queue_tab, timeline_tab, replay_tab, job_tab, facts_tab], strict=True):
         with tab:
             draw(data)
 

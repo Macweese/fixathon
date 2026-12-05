@@ -1,33 +1,36 @@
-"""The look of the app: the colours, the page CSS and the shared layout of the charts.
+"""The look of the app: the colours of the charts and the page CSS.
 
 The page colours (background, text, borders) are in .streamlit/config.toml.
-This file has the colours of the charts. Each site keeps its colour in every chart and in the job queue.
-The five site colours are one tested set: people with colour blindness can tell them apart.
+This file has the colours of the charts and of the job queue, for the light page and for the dark page.
+The data colours are one tested set: people with colour blindness can tell them apart.
 """
 
-import plotly.graph_objects as go
-
-from src.contracts import ZONES
-
-# One fixed colour for each site. The dark page has its own steps of the same five colours.
-SITE_COLOURS = {
-    "light": dict(zip(ZONES, ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"], strict=True)),
-    "dark": dict(zip(ZONES, ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b"], strict=True)),
-}
-
-# The colours of the chart parts that are not data.
-#   surface = the page behind the chart     muted = a bar that is not the point of the chart
-#   grid    = the thin lines of the chart   accent = the bar that is the point of the chart
-CHART_COLOURS = {
-    "light": {"surface": "#ffffff", "muted": "#c2c2c2", "grid": "#e7e7e7", "accent": "#257de0", "shade": "rgba(25,25,25,0.06)"},
-    "dark": {"surface": "#191919", "muted": "#5c5c5c", "grid": "#303030", "accent": "#338ced", "shade": "rgba(239,239,239,0.08)"},
+# One dict for each page mode. app.py reads the dict of the page that the visitor has.
+#   blue ... violet   the data colours. One thing keeps one colour in every chart.
+#   ink, ink_soft     normal text, and the quiet text of the axes and the legends
+#   grid, axis        the thin lines of a chart
+#   surface           the page behind a chart. It is also the thin gap between the parts of a stacked bar.
+#   neutral           a bar that is not the point of the chart
+#   on_strong         text inside a bar with a strong colour
+#   on_pale           text inside a bar with a light colour (yellow, magenta)
+COLOURS = {
+    "light": {
+        "blue": "#257de0", "orange": "#f47230", "aqua": "#00b894", "yellow": "#f2a600", "magenta": "#ee7fac", "violet": "#6a4ce2",
+        "ink": "#191919", "ink_soft": "#666666", "grid": "#e7e7e7", "axis": "#c2c2c2", "surface": "#ffffff", "neutral": "#9c9c9c",
+        "on_strong": "#ffffff", "on_pale": "#191919",
+    },
+    "dark": {
+        "blue": "#338ced", "orange": "#e76624", "aqua": "#00a888", "yellow": "#d28e05", "magenta": "#e24d8b", "violet": "#9887ef",
+        "ink": "#efefef", "ink_soft": "#9c9c9c", "grid": "#303030", "axis": "#474747", "surface": "#191919", "neutral": "#6b6b6b",
+        "on_strong": "#0b0b0b", "on_pale": "#0b0b0b",  # dark text is easier to read on every dark-page colour
+    },
 }
 
 # Small changes to the page that the theme file cannot make.
 # Streamlit shows wide pages from edge to edge. A limit on the width is easier to read.
 PAGE_CSS = """
 <style>
-[data-testid="stMainBlockContainer"] { max-width: 80rem; padding-top: 3rem; padding-bottom: 4rem; }
+[data-testid="stMainBlockContainer"] { max-width: 82rem; padding-top: 3rem; padding-bottom: 4rem; }
 [data-testid="stMetricLabel"] p, [data-testid="stCaptionContainer"] { letter-spacing: 0.01em; }
 [data-testid="stTab"] p { font-size: 0.95rem; }
 </style>
@@ -37,14 +40,3 @@ PAGE_CSS = """
 def page_mode(theme_type: str | None) -> str:
     """Return "dark" or "light". Streamlit gives None when it does not know the theme: then use "light"."""
     return "dark" if theme_type == "dark" else "light"
-
-
-def tidy(figure: go.Figure, mode: str, height: int) -> go.Figure:
-    """Give a chart the shared quiet look: no background, thin grid lines, small margins."""
-    grid = CHART_COLOURS[mode]["grid"]
-    figure.update_layout(height=height, margin={"l": 8, "r": 8, "t": 36, "b": 8}, bargap=0.4,
-                         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", hoverlabel={"font_size": 13})
-    figure.update_xaxes(gridcolor=grid, zerolinecolor=grid, linecolor=grid)
-    figure.update_yaxes(gridcolor=grid, zerolinecolor=grid, linecolor=grid)
-    figure.update_annotations(font_size=13)  # the titles of the small charts
-    return figure

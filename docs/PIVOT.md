@@ -13,9 +13,11 @@ The pivot is done. This page says what happened to each file.
 | `src/pue.py` | Rewritten | New function `pue_site` (8 C / 18 C). |
 | `src/save_data.py` | Rewritten | Checks the router files and copies them to `saved_data/`. |
 | `src/rank.py`, `src/replay.py`, `src/advice.py` and their tests | Deleted | Replaced by `cost.py` and `schedule.py`. The explain panel is one template sentence in the app. |
-| `app.py`, `tests/test_app.py` | Rewritten | New screens: savings, timeline, cross-zone replay, one job, what is real. |
+| `app.py`, `tests/test_app.py` | Rewritten | New screens: savings, live job queue, timeline, cross-zone replay, one job, what is real. |
 
 New files: `src/jobs.py`, `src/owners.py`, `src/fleet.py`, `src/carbon_price.py`, `src/wear_cost.py`, `src/cost.py`, `src/schedule.py`, `src/capacity.py`, `src/crosszone.py`, `src/views.py`, and a test file for each.
+
+Added after the pivot: `src/job_queue.py` with `job_queue.html`, `.css` and `.js` (the tab 'Live job queue'), `src/style.py` and `.streamlit/config.toml` (the look of the app, light and dark). The job queue is a film of the result files: it shows the real jobs and the placements of the scheduler. It runs no scheduler and it invents no job.
 
 ## Not built (cut for time)
 

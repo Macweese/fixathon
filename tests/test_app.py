@@ -12,7 +12,8 @@ import src.contracts
 from src import views
 
 APP = str(src.contracts.ROOT / "app.py")
-TABS = ["Savings", "Timeline", "Cross-zone replay", "One job", "What is real, what is assumed"]
+TABS = ["Savings", "Live job queue", "Timeline", "Cross-zone replay", "One job", "What is real, what is assumed"]
+SAVINGS, QUEUE, TIMELINE, REPLAY, JOB, FACTS = range(6)  # the place of each tab
 ROUTER_FILES = ("slots.parquet", "jobs.parquet", "placements.parquet", "results.json")
 
 
@@ -64,6 +65,25 @@ def test_page_runs_without_an_exception(page):
     assert not page.error
     assert [tab.label for tab in page.tabs] == TABS
     assert len(page.get("plotly_chart")) >= 7  # savings 4, timeline 1, replay 2
+    assert len(page.get("bidi_component")) == 1  # the film of the live job queue
+
+
+def test_the_job_queue_says_that_it_plays_the_result_files(page, results):
+    text = tab_text(page.tabs[QUEUE])
+    assert "The film plays the result files again. It does not run the scheduler and it invents nothing." in text
+    assert "At the end of the film they are the totals of the tab 'Savings'." in text
+    cards = views.cards_at_each_site(src.contracts.load_fleet())
+    if cards:  # the film has one row for each of these cards, at every site
+        assert f"every site has the same cards: {cards}" in text
+    if "scale" in results:
+        assert f"The saving times {results['scale']['factor']:.1f} is an estimate" in text
+    assert not page.tabs[QUEUE].info  # the job table, the placement table and the fleet fit together
+
+
+def test_page_has_no_weight_sliders(page):
+    """The cost model gives one cost in EUR for each job. So the page does not ask how important each part is."""
+    assert not page.slider
+    assert not page.sidebar.children
 
 
 def test_headline_numbers_equal_results_json(page, results):
@@ -217,15 +237,15 @@ def test_fleet_text_and_mix_table_follow_the_fleet_files(page):
     if sentence is None:
         pytest.skip("The sites of this fleet do not have the same cards.")
     assert sentence in " ".join(block.value for block in page.markdown)  # in the page intro and in the last tab
-    assert sentence in tab_text(page.tabs[4])
-    facts = page.tabs[4].table[0].value
+    assert sentence in tab_text(page.tabs[FACTS])
+    facts = page.tabs[FACTS].table[0].value
     n_sites = fleet["site"].nunique()
     assert f"{len(fleet):,} cards: the same {len(fleet) // n_sites} at each of {n_sites} sites" in facts.at["The fleet: cards, servers, ages", "Note"]
     assert facts.at["The fleet: cards, servers, ages", "Status"] == "Assumed"
     assert facts.at["Share of each group of cards in a real cluster", "Status"] == "Real"
     assert facts.at["Which card of today stands for each group", "Status"] == "Assumed"
     assert "The sites differ only in grid and weather." in facts.at["The sites: type, place in a zone", "Note"]
-    mix = find_table(page.tabs[4], "Share in the real cluster (%)")
+    mix = find_table(page.tabs[FACTS], "Share in the real cluster (%)")
     shares = mix_shares()
     assert mix["Group of cards"].tolist() == shares.index.tolist()
     assert mix["Share in the real cluster (%)"].tolist() == pytest.approx(shares["real_cluster_pct"].tolist())
@@ -239,7 +259,7 @@ def test_fleet_text_and_mix_table_follow_the_fleet_files(page):
 
 def test_page_has_no_words_of_the_old_fleet(page):
     text = " ".join(tab_text(tab) for tab in page.tabs) + " ".join(block.value for block in page.markdown)
-    facts = page.tabs[4].table[0].value
+    facts = page.tabs[FACTS].table[0].value
     text = (text + " " + " ".join(facts["Note"]) + " " + " ".join(facts["Source"])).lower()
     for word in ("rigs", "university", "old cards in the north", "few cards"):
         assert word not in text, word
@@ -253,13 +273,13 @@ def test_page_says_where_another_strategy_wins(page, results):
 
 
 def test_every_screen_says_what_is_assumed(page):
-    for tab in page.tabs[:4]:
+    for tab in page.tabs[:FACTS]:
         assert any(caption.value.startswith("Assumed:") for caption in tab.caption), tab.label
-    facts = page.tabs[4].table[0].value
+    facts = page.tabs[FACTS].table[0].value
     assert {"Real", "Assumed"} <= set(facts["Status"])
     assert facts.at["The fleet: cards, servers, ages", "Status"] == "Assumed"
     assert facts.at["Day-ahead prices for each 15 minutes", "Status"] == "Real"
-    not_modelled = " ".join(block.value for block in page.tabs[4].markdown)
+    not_modelled = " ".join(block.value for block in page.tabs[FACTS].markdown)
     for word in ("Rebound effect", "Imports", "Network energy", "idle time", "one block", "No language model", "No map",
                  "A queue from the week before", "The cost of waiting"):
         assert word in not_modelled
@@ -270,7 +290,7 @@ def test_every_screen_says_what_is_assumed(page):
 
 
 def test_carbon_price_is_shown_with_its_date(page, results):
-    facts = page.tabs[4].table[0].value
+    facts = page.tabs[FACTS].table[0].value
     note = facts.at["Carbon price", "Note"]
     assert f"{results['carbon_price']['eur_t']:,.2f} EUR/t" in note
     assert results["carbon_price"]["date"] in note
@@ -284,7 +304,7 @@ def test_no_mock_warning_on_real_data(page, results):
 
 
 def test_cross_zone_default_day_has_a_change_of_winner(page):
-    replay_tab = page.tabs[2]
+    replay_tab = page.tabs[REPLAY]
     text = " ".join(block.value for block in replay_tab.markdown)
     no_day = any("does not change on any day" in block.value for block in replay_tab.info)
     assert "The cheaper card changes" in text
@@ -295,7 +315,7 @@ def test_job_sentence_uses_the_numbers_of_the_placement_table(page, folder):
     job_id = page.selectbox(key="job_pick").value
     placements = pd.read_parquet(folder / "placements.parquet")
     ours = placements[(placements["job"] == job_id) & (placements["strategy"] == "ours")].iloc[0]
-    sentence = page.tabs[3].info[0].value
+    sentence = page.tabs[JOB].info[0].value
     assert sentence.startswith(f"Job {job_id} (")
     if ours["site"] != "":
         assert views.fmt_eur(ours["total_eur"]) in sentence
