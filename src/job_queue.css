@@ -1,0 +1,123 @@
+/* The look of the simulated job queue.
+   The colours and the font come from the Streamlit theme (the --st-... values), so the queue follows
+   the light and the dark page. Each site sets its own colour in --c. */
+
+.jq {
+  --ink: var(--st-text-color);
+  --quiet: color-mix(in srgb, var(--st-text-color) 62%, transparent);
+  --line: var(--st-border-color);
+  --hair: color-mix(in srgb, var(--st-text-color) 8%, transparent);
+  --soft: var(--st-secondary-background-color);
+  /* job_queue.js sets these four sizes. */
+  --pph: 20;    /* pixels for one hour, from the width of the board */
+  --past: 3;    /* hours to the left of the "now" line */
+  --top: 20px;  /* free space above the lanes */
+  --axis: 20px; /* height of the time axis below the lanes */
+  container: jq / inline-size;
+  position: relative;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--st-background-color);
+  color: var(--ink);
+  font: 13px/1.35 var(--st-font);
+}
+.jq *, .jq *::before { box-sizing: border-box; }
+
+/* --- The controls ------------------------------------------------------------------------ */
+.jq-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.jq button {
+  font: inherit; color: var(--quiet); background: none; border: 0; cursor: pointer;
+  height: 28px; padding: 0 10px; border-radius: 6px;
+}
+.jq button:hover { color: var(--ink); }
+.jq button:focus-visible, .jq-seek:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.jq-play { width: 32px; height: 32px; padding: 0; border: 1px solid var(--line); border-radius: 50%; display: grid; place-items: center; }
+.jq-play svg { width: 14px; height: 14px; fill: var(--ink); }
+.jq-play .jq-icon-play, .jq.is-paused .jq-play .jq-icon-pause { display: none; }
+.jq.is-paused .jq-play .jq-icon-play { display: block; }
+.jq-group { display: flex; padding: 2px; background: var(--soft); border-radius: 8px; }
+.jq-group button[aria-pressed="true"] {
+  color: var(--ink); font-weight: 600; background: var(--st-background-color);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.jq-kind { color: var(--quiet); font-size: 12px; }
+.jq-kind.is-mock { color: var(--st-red-text-color); font-weight: 600; }
+.jq-clock { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.jq-clock-date { color: var(--quiet); margin-right: 8px; }
+.jq-clock-time { font-size: 18px; font-weight: 600; }
+
+/* --- The four numbers -------------------------------------------------------------------- */
+.jq-numbers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+.jq-number { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.jq-number-label, .jq-number-note { color: var(--quiet); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jq-number-value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; margin: 2px 0; }
+.jq-number-value small { font-size: 12px; font-weight: 400; color: var(--quiet); margin-left: 4px; }
+.jq-number-note.is-good { color: var(--st-green-text-color); }
+.jq-number-note.is-bad { color: var(--st-red-text-color); }
+
+/* --- The queue and the board ------------------------------------------------------------- */
+.jq-main { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 16px; }
+.jq-heading { font-weight: 600; margin-bottom: 8px; }
+.jq-count { color: var(--quiet); font-weight: 400; margin-left: 4px; }
+.jq-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.jq-card {
+  display: flex; justify-content: space-between; gap: 8px; height: 28px; padding: 0 10px; line-height: 28px;
+  background: var(--soft); border-radius: 6px; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.jq-card span:first-child { color: var(--quiet); }
+.jq-empty { margin: 0; color: var(--quiet); font-size: 12px; }
+
+.jq-board { display: grid; grid-template-columns: 124px minmax(0, 1fr); min-width: 0; }
+.jq-labels { padding-top: var(--top); }
+.jq-label { display: flex; flex-direction: column; justify-content: center; gap: 4px; padding-right: 12px; border-top: 1px solid var(--hair); }
+.jq-label-name { display: flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
+.jq-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
+.jq-label-load { display: flex; align-items: center; gap: 6px; color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.jq-meter { width: 40px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--c) 22%, transparent); overflow: hidden; flex: none; }
+.jq-meter i { display: block; height: 100%; background: var(--c); transform-origin: left; transition: transform 0.3s ease-out; }
+
+.jq-view { position: relative; overflow: hidden; contain: layout paint; }
+.jq-lane { position: absolute; left: 0; right: 0; border-top: 1px solid var(--hair); }
+.jq-layer { position: absolute; inset: 0 auto 0 0; will-change: transform; }
+.jq-tick { position: absolute; top: var(--top); bottom: var(--axis); left: calc(var(--x) * var(--pph) * 1px); border-left: 1px solid var(--hair); }
+.jq-tick.is-midnight { border-left-color: var(--line); }
+.jq-tick span { position: absolute; top: 100%; left: 4px; line-height: var(--axis); font-size: 11px; color: var(--quiet); white-space: nowrap; }
+.jq-tick.is-midnight span { color: var(--ink); font-weight: 600; }
+.jq.is-tight .jq-tick:not(.is-midnight) span { display: none; }  /* a narrow board has no room for the hours */
+
+/* One job on the board. The pale part is planned. The strong part is done. */
+.jq-job {
+  position: absolute; left: calc(var(--x) * var(--pph) * 1px); width: calc(var(--w) * var(--pph) * 1px - 2px); height: 16px;
+  border-left: 3px solid var(--c); border-radius: 4px; overflow: hidden; container-type: inline-size;
+  background: color-mix(in srgb, var(--c) 20%, transparent); transition: opacity 0.5s;
+}
+.jq-job i { position: absolute; inset: 0; background: color-mix(in srgb, var(--c) 50%, transparent); transform-origin: left; transform: scaleX(0); }
+.jq-job span { position: relative; padding: 0 5px; font-size: 11px; line-height: 16px; white-space: nowrap; }
+@container (max-width: 44px) { .jq-job span { display: none; } }
+.jq-job.is-finished { opacity: 0.45; }
+.jq-job:hover { outline: 1px solid var(--ink); }
+
+.jq-now { position: absolute; top: 0; bottom: var(--axis); left: calc(var(--past) * var(--pph) * 1px); border-left: 1px solid var(--ink); pointer-events: none; }
+.jq-now span { position: absolute; top: 0; left: -1px; padding: 0 5px; line-height: 16px; font-size: 11px; color: var(--st-background-color); background: var(--ink); border-radius: 0 4px 4px 0; }
+
+/* --- Below the board ----------------------------------------------------------------------- */
+.jq-seek { display: block; width: 100%; height: 16px; margin: 12px 0 0; accent-color: var(--ink); cursor: pointer; }
+.jq-status { margin: 6px 0 0; min-height: 18px; color: var(--quiet); font-size: 12px; }
+
+/* --- A job that flies from the queue to its place, and the hover box ---------------------- */
+.jq-flights { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.jq-flight { position: absolute; border-radius: 4px; background: color-mix(in srgb, var(--c) 45%, var(--st-background-color)); transform-origin: 0 0; }
+.jq-tip {
+  position: absolute; z-index: 2; pointer-events: none; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--st-background-color); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); font-size: 12px; white-space: nowrap;
+}
+.jq-tip b { display: block; font-size: 13px; margin-bottom: 2px; }
+.jq-tip div { color: var(--quiet); }
+
+/* On a narrow page, the queue goes above the board. */
+@container jq (max-width: 720px) {
+  .jq-main { grid-template-columns: minmax(0, 1fr); }
+  .jq-cards { flex-direction: row; flex-wrap: wrap; }
+  .jq-numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

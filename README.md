@@ -54,7 +54,10 @@ python -m src.save_data
 
 | File | What it does |
 |---|---|
-| `app.py` | The app: inputs, the best site, charts, the replay results |
+| `app.py` | The app: inputs, the best site, charts, the simulated job queue, the replay results |
+| `src/style.py`, `.streamlit/config.toml` | The look of the app: the colours of the charts, and the light and the dark theme |
+| `src/job_queue.py` | The data for the simulated job queue: a film of the replay, with the invented jobs and the real results |
+| `src/job_queue.html`, `.css`, `.js` | The animation of the job queue in the browser. It only draws. It decides nothing. |
 | `src/build_grid.py` | Gets the real prices, generation and temperature. Calculates the carbon intensity. |
 | `src/forecast.py` | Forecasts the carbon intensity of the next day (LightGBM) |
 | `src/as_of_check.py` | Makes the forecast test again with the data as it was at each decision time (the API parameter `as_of`) |

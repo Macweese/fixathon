@@ -55,6 +55,7 @@ def test_app_runs_on_mock_data_and_says_so(no_data):
     assert not app.exception
     assert any("MOCK DATA" in box.value for box in app.error)
     assert app.subheader[0].value.startswith("Run the job in ")
+    assert any("invented jobs" in caption.value and "with MOCK grid data" in caption.value for caption in app.caption)
 
     # A weight of zero for all three factors is not a valid input: the app must ask, not crash.
     for slider in app.sidebar.slider[2:5]:
@@ -139,6 +140,15 @@ def test_app_starts_with_the_saved_copy_of_real_data(saved_copy_only):
     assert not app.exception
     assert not app.error  # no MOCK warning
     assert any("saved copy" in caption.value for caption in app.caption)
+
+
+def test_the_job_queue_is_in_the_app_and_says_what_is_invented(saved_copy_only):
+    app = AppTest.from_file(APP, default_timeout=120).run()
+
+    assert not app.exception
+    assert "Live job queue" in [tab.label for tab in app.tabs]
+    assert len(app.get("bidi_component")) == 1  # the animated queue
+    assert any("232 invented jobs over 29 days, with real grid data" in caption.value for caption in app.caption)
 
 
 def test_app_shows_the_saved_data_on_a_computer_where_lightgbm_does_not_load(saved_copy_only, monkeypatch):
